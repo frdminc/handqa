@@ -231,6 +231,10 @@ def _run_locked(
         if recorder is not None:
             recorder.on_discard(number, trial)
 
+    def on_note(number: int, text: str) -> None:
+        if recorder is not None:
+            recorder.on_note(number, text)
+
     def hand_back() -> None:
         # No longer filmed: restore the phone and tell the person now, not after the video is written.
         gate.__exit__(None, None, None)
@@ -287,7 +291,7 @@ def _run_locked(
                     run_chord_batch(
                         controller, trials, console, gate, speaker,
                         on_trial=on_trial, on_result=on_result, overlay=button_bar, gate_entered=True,
-                        on_redo=on_redo, on_discard=on_discard, probe=probe, notice=notice,
+                        on_redo=on_redo, on_discard=on_discard, on_note=on_note, probe=probe, notice=notice,
                     )
                 finally:
                     finishing_recording = True
@@ -322,6 +326,9 @@ def _run_locked(
                 ledger.forget(trial)  # recorded run: a pass with no clip does not count
                 console.print(f"trial {trial.number}: clip could not be cut, so it is not counted as passed", markup=False)
     _write_final(ledger, all_trials, suite, record_dir)
+    for item in got.values():
+        for note_text in getattr(item, "notes", ()):
+            console.print(f"note T{item.number} {item.phase}: {note_text}", markup=False)
     failed = [item for item in got.values() if not item.passed]
     for item in failed:
         console.print(

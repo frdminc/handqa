@@ -375,7 +375,7 @@ def test_run_with_a_partly_passed_ledger_runs_the_phase_setup_and_writes_passes_
     captured = {}
 
     def batch(controller, trials, console, gate, speaker, on_trial, on_result, overlay, gate_entered, on_redo,
-              on_discard, probe, notice):
+              on_discard, probe, notice, on_note=None):
         captured["trials"], captured["entered"] = trials, gate_entered
         for t in trials:
             on_trial(t.number, t)

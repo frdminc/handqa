@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-Die Begleit-App für `handqa` zeigt Anweisungen und Schaltflächen in einer verschiebbaren, halbtransparenten Leiste. Ziehe die Anweisung, um die Leiste zu verschieben. Mit **−** wird sie zur QA-Blase. Tippe auf die Blase, um die Leiste zu öffnen, oder ziehe sie auf das **×** unten, um sie zu schließen. Das Eingabefeld behält den Fokus. Die App enthält auch einen Prüfstand zum Tippen. Beides zeigt die [Harness-Demo](../README.de.md#schnellstart-harness-demo).
+Die Begleit-App für `handqa` zeigt Anweisungen und Schaltflächen in einer verschiebbaren, halbtransparenten Leiste. Ziehe die Anweisung, um die Leiste zu verschieben. Tippe auf **✎**, um direkt in der Leiste eine kurze Notiz einzugeben (sobald du **Send** oder **×** tippst, geht der Fokus sofort zurück an die App dahinter). Mit **−** wird sie zur QA-Blase. Tippe auf die Blase, um die Leiste zu öffnen, oder ziehe sie auf das **×** unten, um sie zu schließen. Das Eingabefeld behält den Fokus. Die App enthält auch einen Prüfstand zum Tippen. Beides zeigt die [Harness-Demo](../README.de.md#schnellstart-harness-demo).
 
 **Dies ist ein Testwerkzeug für Entwicklergeräte.** Es zeichnet über anderen Apps und nimmt Broadcasts von adb an. Nur auf einem Testgerät installieren.
 
@@ -52,6 +52,7 @@ App an Host: `Log.i`-Zeilen mit dem Tag `QAOVERLAY` (lesen mit `adb logcat -s QA
 | `QAOVERLAY shown seq=N` | Die Leiste ist auf dem Bildschirm (Antwort auf SHOW). |
 | `QAOVERLAY hidden seq=N` | Die Leiste ist weg (Antwort auf HIDE, auch wenn keine da war). |
 | `QAOVERLAY button=done seq=N` | Die Person hat Done gedrückt (ebenso `norec`, `retry`, `redo`, `next`, `stop`). |
+| `QAOVERLAY note=<base64url> seq=N` | Die Person hat eine Notiz gesendet (UTF-8, max. 500 Zeichen, URL-sicheres Base64 ohne Padding). Beendet die Karte nicht. |
 | `QAOVERLAY error=no-permission seq=N` | SHOW kam ohne die Berechtigung zum Einblenden. |
 | `QAOVERLAY error=window-failed seq=N` | Das System hat das Fenster abgelehnt. |
 

@@ -256,6 +256,7 @@ def request_human_chord_batch(
                         on_result=recorder.on_result if recorder is not None else None,
                         on_redo=(lambda trial: recorder.withdraw(trial.number)) if recorder is not None else None,
                         on_discard=recorder.on_discard if recorder is not None else None,
+                        on_note=recorder.on_note if recorder is not None else None,
                         overlay=bar,
                         probe=probe,
                         notice=notice,

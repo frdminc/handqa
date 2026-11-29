@@ -5,16 +5,22 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.Log
 import android.util.TypedValue
-import android.view.MotionEvent
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.hypot
@@ -37,6 +43,9 @@ object Bar {
     private var card: Card? = null
     private var dropTarget: DropTarget? = null
     private var collapsed = false
+    private var composingNote = false
+    private var noteDraft = ""
+    private var sentNoteCount = 0
     private var barPosition: OverlayPosition? = null
     private var bubblePosition: OverlayPosition? = null
 
@@ -48,6 +57,9 @@ object Bar {
         }
         val item = Card(text, buttons)
         card = item
+        composingNote = false
+        noteDraft = ""
+        sentNoteCount = 0
         render(app, item, acknowledge = true)
     }
 
@@ -55,6 +67,9 @@ object Bar {
     fun hide(context: Context) {
         card = null
         collapsed = false
+        composingNote = false
+        noteDraft = ""
+        sentNoteCount = 0
         removeView(context.applicationContext)
         log(hiddenLine(seq.next()))
     }
@@ -62,12 +77,13 @@ object Bar {
     private fun render(app: Context, item: Card, acknowledge: Boolean = false) {
         removeView(app)
         val bubble = collapsed && item.buttons.isNotEmpty()
+        val focusable = composingNote && !bubble && item.buttons.isNotEmpty()
         val wm = app.getSystemService(WindowManager::class.java)
         val area = availableArea(wm, app)
         val width = if (bubble) dp(app, BUBBLE_SIZE_DP) else {
             minOf(dp(app, 360), (area.width * 0.88f).roundToInt()).coerceAtLeast(1)
         }
-        val layout = layoutParams(width.coerceAtMost(area.width), item.buttons.isEmpty())
+        val layout = layoutParams(width.coerceAtMost(area.width), item.buttons.isEmpty(), focusable = focusable)
         val root = if (bubble) buildBubble(app, item) else buildBar(app, item)
         val start = if (bubble) bubblePosition ?: barPosition else barPosition
         val initial = start ?: OverlayPosition(area.left + (area.width - layout.width) / 2, area.top)
@@ -113,18 +129,21 @@ object Bar {
             bounds.right - bars.right - edge, bounds.bottom - bars.bottom - edge)
     }
 
-    private fun layoutParams(width: Int, passThrough: Boolean) =
+    private fun layoutParams(width: Int, passThrough: Boolean, focusable: Boolean = false) =
         WindowManager.LayoutParams(
             width,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             fitInsetsTypes = 0    // x and y already account for the usable display's insets
+            if (focusable) {
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+            }
             if (passThrough) {
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 alpha = PASS_THROUGH_ALPHA
@@ -247,6 +266,9 @@ object Bar {
         // The host acts on this line. The old card must never send a second answer.
         log(buttonLine(button, seq.next()))
         collapsed = false
+        composingNote = false
+        noteDraft = ""
+        sentNoteCount = 0
         if (dismiss) {
             card = null
             removeView(app)
@@ -255,6 +277,17 @@ object Bar {
             card = wait
             render(app, wait)
         }
+    }
+
+    private fun submitNote(app: Context, item: Card, raw: String) {
+        if (card !== item) return
+        noteLine(raw, seq.next())?.let { line ->
+            log(line)
+            sentNoteCount += 1
+        }
+        noteDraft = ""
+        composingNote = false
+        render(app, item)
     }
 
     private fun buildBar(app: Context, item: Card): View {
@@ -273,8 +306,18 @@ object Bar {
         }
         header.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         if (item.buttons.isNotEmpty()) {
+            val noteGlyph = if (sentNoteCount > 0) "✎$sentNoteCount" else "✎"
+            val noteToggle = control(app, noteGlyph, "Add note about what happened", 15).apply {
+                if (composingNote) background = surface(app, 8, "#801565C0")
+                setOnClickListener {
+                    composingNote = !composingNote
+                    render(app, item)
+                }
+            }
+            header.addView(noteToggle, LinearLayout.LayoutParams(dp(app, 42), dp(app, 42)))
             val minimize = control(app, "−", "Minimize QA bar", 18).apply {
                 setOnClickListener {
+                    composingNote = false
                     collapsed = true
                     render(app, item)
                 }
@@ -284,6 +327,66 @@ object Bar {
         }
         column.addView(header, matchWidth(LinearLayout.LayoutParams.WRAP_CONTENT))
         if (item.buttons.isEmpty()) return column
+        if (composingNote) {
+            val composer = LinearLayout(app).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(app, 4), 0, dp(app, 6))
+            }
+            val input = EditText(app).apply {
+                hint = "Note what happened..."
+                setText(noteDraft)
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.parseColor("#B0FFFFFF"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                maxLines = 3
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                imeOptions = EditorInfo.IME_ACTION_SEND
+                background = surface(app, 8, "#B00D1117")
+                setPadding(dp(app, 8), dp(app, 6), dp(app, 8), dp(app, 6))
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                    override fun afterTextChanged(s: Editable?) {
+                        noteDraft = s?.toString() ?: ""
+                    }
+                })
+                setOnEditorActionListener { _, actionId, event ->
+                    val enterKey = actionId == EditorInfo.IME_NULL &&
+                        event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                        event.action == KeyEvent.ACTION_DOWN
+                    if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE || enterKey) {
+                        submitNote(app, item, text.toString())
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            val sendBtn = actionChip(app, "Send", "#2E7D32").apply {
+                setOnClickListener { submitNote(app, item, input.text.toString()) }
+            }
+            val cancelBtn = actionChip(app, "×", "#455A64").apply {
+                contentDescription = "Cancel note"
+                setOnClickListener {
+                    noteDraft = ""
+                    composingNote = false
+                    render(app, item)
+                }
+            }
+            composer.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            composer.addView(sendBtn, LinearLayout.LayoutParams(dp(app, 54), dp(app, 36)).apply {
+                marginStart = dp(app, 4)
+            })
+            composer.addView(cancelBtn, LinearLayout.LayoutParams(dp(app, 34), dp(app, 36)).apply {
+                marginStart = dp(app, 4)
+            })
+            column.addView(composer, matchWidth(LinearLayout.LayoutParams.WRAP_CONTENT))
+            input.post {
+                input.requestFocus()
+                input.setSelection(input.text.length)
+            }
+        }
         val row = LinearLayout(app).apply { orientation = LinearLayout.HORIZONTAL }
         layoutSlots(item.buttons).forEachIndexed { place, button ->
             val cell = if (button == null) View(app) else smallButton(app, button).apply {
@@ -339,6 +442,26 @@ object Bar {
     private fun surface(app: Context, radius: Int, color: String = BAR_SURFACE) = GradientDrawable().apply {
         cornerRadius = dp(app, radius).toFloat()
         setColor(Color.parseColor(color))
+    }
+
+    private fun actionChip(app: Context, label: String, color: String) = Button(app).apply {
+        text = label
+        isAllCaps = false
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        maxLines = 1
+        filterTouchesWhenObscured = true
+        setTextColor(Color.WHITE)
+        minWidth = 0
+        minimumWidth = 0
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(app, 4), 0, dp(app, 4), 0)
+        stateListAnimator = null
+        background = GradientDrawable().apply {
+            cornerRadius = dp(app, 8).toFloat()
+            setColor(Color.parseColor(color))
+            alpha = 180
+        }
     }
 
     private fun smallButton(app: Context, button: BarButton) = Button(app).apply {

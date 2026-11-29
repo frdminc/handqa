@@ -91,6 +91,26 @@ class ProtocolTest {
     }
 
     @Test
+    fun notesEncodeDecodeAndClampSafely() {
+        assertEquals(null, noteLine(null, 1))
+        assertEquals(null, noteLine("   \n\t ", 2))
+
+        val sample = "T6 stayed on English layout — tapped \"a\" twice -> aa\n(no ä) 😀"
+        val line = requireNotNull(noteLine("  $sample  ", 9))
+        assertTrue(line.startsWith("QAOVERLAY note="))
+        assertTrue(line.endsWith(" seq=9"))
+        val encoded = line.removePrefix("QAOVERLAY note=").removeSuffix(" seq=9")
+        assertFalse(encoded.contains(" "))
+        assertFalse(encoded.contains("\n"))
+        assertEquals(sample, decodeNote(encoded))
+
+        val emoji = "\uD83D\uDE00"
+        val clamped = clampNote("x".repeat(MAX_NOTE_CHARS - 1) + emoji)
+        assertEquals(MAX_NOTE_CHARS - 1, clamped.length)
+        assertFalse(clamped.last().isHighSurrogate())
+    }
+
+    @Test
     fun seqCountsUp() {
         val seq = SeqCounter()
         assertEquals(listOf(1, 2, 3), List(3) { seq.next() })
