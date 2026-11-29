@@ -184,6 +184,7 @@ PANEL_COLORS = {
     "touch": (170, 170, 200),
     "pass": (110, 230, 130),
     "fail": (255, 110, 110),
+    "user": (255, 180, 120),
     "info": (255, 255, 255),
 }
 Note = tuple[float, str, str]

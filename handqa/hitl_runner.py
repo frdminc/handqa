@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import yaml
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from rich.console import Console
 from rich.live import Live
 from rich.table import Table
@@ -120,6 +120,7 @@ class TrialResult(BaseModel):
     fault: str = ""
     probe: dict[str, Any] | None = None  # the bench's report: keys, corrections, difference, layer
     probe_log: str = ""  # the file with the try's probe lines and that report
+    notes: list[str] = Field(default_factory=list)  # user notes sent from the translucent overlay bar
 
 
 # djbclark, 2026-11-25: "10 times is too many times to have a human do the same thing unless we really
@@ -662,6 +663,7 @@ def run_chord_batch(
     on_discard: Callable[[int, ChordTrial], None] | None = None,
     probe: ProbeRun | None = None,
     notice: EndNotice | None = None,
+    on_note: Callable[[int, str], None] | None = None,
 ) -> list[TrialResult]:
     """probe: the test bench session; trials on the bench then reset by intent and get a report.
 
@@ -716,6 +718,7 @@ def run_chord_batch(
                         on_redo,
                         on_discard,
                         probe,
+                        on_note,
                     )
                 finally:
                     # Asked while the gate still holds the phone. A Stop, on the bar or the stop card, frees it.
@@ -789,6 +792,7 @@ def _run_trials(
     on_redo: Callable[[ChordTrial], None] | None = None,
     on_discard: Callable[[int, ChordTrial], None] | None = None,
     probe: ProbeRun | None = None,
+    on_note: Callable[[int, str], None] | None = None,
 ) -> list[TrialResult]:
     # No limit unless the suite or the operator sets `timeout_s`.
     idle_s_for = lambda trial: float("inf") if trial.timeout_s is None else trial.timeout_s  # noqa: E731
@@ -920,6 +924,7 @@ def _run_trials(
         first: float | None = None
         complete: float | None = None
         confirmed = False
+        trial_notes: list[str] = []
         observed = baseline
         # With a voice the human gets reprompts instead of a fixed start window.
         deadline = float("inf") if voice.active else ready + idle_s_for(trial)
@@ -962,6 +967,14 @@ def _run_trials(
             else:
                 changed = False
             if overlay is not None:
+                drain = getattr(overlay, "drain_notes", None)
+                if callable(drain):
+                    for note_text in drain():
+                        trial_notes.append(note_text)
+                        console.print(f"T{number} note: {note_text}", markup=False)
+                        if on_note is not None:
+                            on_note(number, note_text)
+                        last_change = now
                 button = overlay.pressed()
                 if button in ("done", "next", "stop"):
                     voice.interrupt()  # the button explicitly ends or advances this trial
@@ -1046,6 +1059,7 @@ def _run_trials(
             fault="" if passed or report is None else report["fault"],
             probe=report,
             probe_log=log,
+            notes=trial_notes,
         )
         results.append(result)
         if on_result is not None:

@@ -32,6 +32,7 @@ tried once more after a HIDE.
 
 from __future__ import annotations
 
+import base64
 import re
 import subprocess
 import threading
@@ -49,7 +50,9 @@ WAIT_TEXT = "Wait a few seconds..."
 SELF_WAIT_VERSION = 2  # from this versionCode the app shows the wait text itself on a tap
 ACK_TIMEOUT_S = 5.0
 POLL_S = 0.05
-_LINE = re.compile(r"QAOVERLAY[: ]+(?:(?P<state>shown|hidden)|button=(?P<button>done|next|stop|retry|redo|norec))\b")
+_LINE = re.compile(
+    r"QAOVERLAY[: ]+(?:(?P<state>shown|hidden)|button=(?P<button>done|next|stop|retry|redo|norec)|note=(?P<note>[A-Za-z0-9_-]+))\b"
+)
 _SEQ = re.compile(r"\bseq=(?P<seq>\d+)\b")
 _APP_UID = re.compile(r"^u(?P<user>\d+)_a(?P<app>\d+)$")
 _PM_UID = re.compile(  # one uid per user profile: the first is the main user's
@@ -110,13 +113,28 @@ def parse_entry(line: str) -> tuple[int | None, int | None, str, str] | None:
     )
 
 
+def decode_note(encoded: str) -> str | None:
+    """Decode a URL-safe Base64 (unpadded) user note; None on malformed input."""
+    if not encoded:
+        return None
+    padding = "=" * (-len(encoded) % 4)
+    try:
+        text = base64.urlsafe_b64decode(encoded + padding).decode("utf-8").strip()
+    except Exception:
+        return None
+    return text or None
+
+
 def parse_line(line: str) -> tuple[str, str] | None:
-    """('shown'|'hidden'|'button', value) from one logcat line, else None."""
+    """('state'|'button'|'note', value) from one logcat line, else None."""
     found = _LINE.search(line)
     if found is None:
         return None
     if found.group("state"):
         return "state", found.group("state")
+    if found.group("note"):
+        decoded = decode_note(found.group("note"))
+        return ("note", decoded) if decoded is not None else None
     return "button", found.group("button")
 
 
@@ -143,6 +161,7 @@ class ButtonBar:
         self.ack_timeout_s = ack_timeout_s
         self._lock = threading.Lock()
         self._buttons: deque[str] = deque()
+        self._notes: deque[str] = deque()
         self._states: deque[str] = deque()
         self._uid: int | None = None
         self.app_version: int | None = None  # the overlay app's versionCode, read at start
@@ -213,6 +232,9 @@ class ButtonBar:
                 self._states.append(value)
                 if value == "shown":
                     self._buttons.clear()  # a late press on the card this one replaces
+                    self._notes.clear()
+            elif kind == "note":
+                self._notes.append(value)
             else:
                 self._buttons.append(value)
 
@@ -245,6 +267,7 @@ class ButtonBar:
         with self._lock:
             self._states.clear()
             self._buttons.clear()  # presses from before this card are not answers
+            self._notes.clear()
         self._broadcast("SHOW", ["--es", "text", text, "--es", "buttons", ",".join(buttons)])
         self._await_state("shown")
 
@@ -269,6 +292,15 @@ class ButtonBar:
         """The oldest unread button (done, next, stop, retry, redo or norec), or None."""
         with self._lock:
             return self._buttons.popleft() if self._buttons else None
+
+    def drain_notes(self) -> list[str]:
+        """All unread user notes submitted from the overlay bar, oldest first."""
+        with self._lock:
+            if not self._notes:
+                return []
+            notes = list(self._notes)
+            self._notes.clear()
+            return notes
 
     def _broadcast(self, action: str, extras: list[str]) -> None:
         # -f 0x20 (include stopped packages): a freshly installed app is "stopped" and gets nothing

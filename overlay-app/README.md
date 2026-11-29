@@ -2,7 +2,7 @@
 
 [Deutsch](README.de.md)
 
-The `handqa` companion app shows instructions and controls in a movable, translucent Android overlay. Drag the instruction to move the bar. Tap **−** for a single QA bubble, tap the bubble to reopen the bar, or drag it to the bottom **×** to dismiss it. The focused field and keyboard stay available while you move the overlay. The app also provides a built-in typing bench. Try both in the [harness demo](../README.md#quick-start-harness-demo).
+The `handqa` companion app shows instructions and controls in a movable, translucent Android overlay. Drag the instruction to move the bar. Tap **✎** to type a short note about what happened right inside the bar (focus returns to the underlying app the moment you tap **Send** or **×**). Tap **−** for a single QA bubble, tap the bubble to reopen the bar, or drag it to the bottom **×** to dismiss it. The focused field and keyboard stay available while you move the overlay. The app also provides a built-in typing bench. Try both in the [harness demo](../README.md#quick-start-harness-demo).
 
 **This is a test tool for developer devices.** It draws over other apps and accepts broadcasts from adb. Install it only on a device you test with.
 
@@ -52,6 +52,7 @@ App to host: `Log.i` lines with tag `QAOVERLAY` (read with `adb logcat -s QAOVER
 | `QAOVERLAY shown seq=N` | The bar is laid out on screen (answers SHOW). |
 | `QAOVERLAY hidden seq=N` | The bar is gone (answers HIDE, also when none was showing). |
 | `QAOVERLAY button=done seq=N` | The person pressed Done (also `norec`, `retry`, `redo`, `next`, `stop`). |
+| `QAOVERLAY note=<base64url> seq=N` | The person sent an inline note (UTF-8, capped at 500 chars, URL-safe Base64 without padding). Does not end the card. |
 | `QAOVERLAY error=no-permission seq=N` | SHOW arrived without the draw-over-apps permission. |
 | `QAOVERLAY error=window-failed seq=N` | The system refused the window. |
 

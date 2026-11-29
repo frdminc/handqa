@@ -1,5 +1,7 @@
 package dev.hitlbar.overlay
 
+import java.util.Base64
+
 // Pure protocol helpers: no Android classes, so the unit tests run on a plain JVM.
 // The host side is qa/plektra_qa/button_bar.py (or the harness repo's copy of it).
 
@@ -9,6 +11,7 @@ const val ACTION_HIDE = "dev.hitlbar.overlay.HIDE"
 const val EXTRA_TEXT = "text"
 const val EXTRA_BUTTONS = "buttons"
 const val MAX_TEXT_CHARS = 200
+const val MAX_NOTE_CHARS = 500
 
 /**
  * [wire] is the protocol name, [slot] the button's place in the row (0 is leftmost), [color] its
@@ -64,12 +67,27 @@ fun dismissButton(buttons: List<BarButton>): BarButton? = when {
 }
 
 /** The instruction text, at most [MAX_TEXT_CHARS] chars, never cutting a surrogate pair. */
-fun clampText(raw: String?): String {
+fun clampText(raw: String?): String = clampChars(raw, MAX_TEXT_CHARS)
+
+/** A user-entered note, trimmed and capped at [MAX_NOTE_CHARS] chars, never cutting a surrogate pair. */
+fun clampNote(raw: String?): String = clampChars(raw?.trim(), MAX_NOTE_CHARS)
+
+private fun clampChars(raw: String?, limit: Int): String {
     if (raw == null) return ""
-    if (raw.length <= MAX_TEXT_CHARS) return raw
-    val cut = if (raw[MAX_TEXT_CHARS - 1].isHighSurrogate()) MAX_TEXT_CHARS - 1 else MAX_TEXT_CHARS
+    if (raw.length <= limit) return raw
+    val cut = if (raw[limit - 1].isHighSurrogate()) limit - 1 else limit
     return raw.substring(0, cut)
 }
+
+/** URL-safe Base64 (no padding) encoding for single-line logcat transport of user notes. */
+fun encodeNote(raw: String?): String {
+    val clean = clampNote(raw)
+    if (clean.isEmpty()) return ""
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(clean.toByteArray(Charsets.UTF_8))
+}
+
+fun decodeNote(encoded: String): String =
+    String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
 
 /** The counter in "seq=N". It counts up per log line for as long as the process lives. */
 class SeqCounter {
@@ -82,4 +100,9 @@ class SeqCounter {
 fun shownLine(seq: Int) = "$LOG_TAG shown seq=$seq"
 fun hiddenLine(seq: Int) = "$LOG_TAG hidden seq=$seq"
 fun buttonLine(button: BarButton, seq: Int) = "$LOG_TAG button=${button.wire} seq=$seq"
+fun noteLine(raw: String?, seq: Int): String? {
+    val encoded = encodeNote(raw)
+    if (encoded.isEmpty()) return null
+    return "$LOG_TAG note=$encoded seq=$seq"
+}
 fun errorLine(reason: String, seq: Int) = "$LOG_TAG error=$reason seq=$seq"

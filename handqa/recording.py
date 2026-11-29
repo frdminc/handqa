@@ -333,6 +333,10 @@ class Recorder:
         self._open_trial = None
         self.note("trial", f"trial {index}: redone, this attempt does not count")
 
+    def on_note(self, index: int, text: str) -> None:
+        """A user-entered note submitted from the translucent overlay bar during trial `index`."""
+        self.note("user", f"trial {index} note: {text}")
+
     def withdraw(self, number: int) -> None:
         """A redo went back over trial `number`: forget its finished attempts (no clip is cut from them)."""
         self.spans = [span for span in self.spans if span[0].number != number]
