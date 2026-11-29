@@ -268,9 +268,9 @@ No model call between chords. `run_chord_batch(trials)` polls the already-open g
 
 Each trial:
 
-1. `hold`, then optional `teleport_to_activity` or a selector `click`, then `focus_and_clear`. `yield_to_human` turns inversion off, opens the shade on the action line, closes it, then the bell rings. A prepare error is printed and that trial does not wait out the timeout. If the stop card was swiped, the result is `stopped from the phone` and later trials do not start.
+1. `hold`, then optional `teleport_to_activity` (including optional `action` / `data_uri` / `extras` deep links) or a selector `click`, then `focus_and_clear` (skipped for `verify_mode == "confirm"` trials with no input field). `yield_to_human` turns inversion off, opens the shade on the action line, closes it, then the bell rings. A prepare error is printed and that trial does not wait out the timeout. If the stop card was swiped, the result is `stopped from the phone` and later trials do not start.
 2. Print the prompt with `rich`: the string, chord sequence, or shortcut (Copy, Paste, layer switch). Cue the human with the terminal bell. Call `d.beep()` only when the trial sets `cue_on_device`.
-3. Poll `element.get_text()`, or `d.get_clipboard()` when `verify_mode == "clipboard"`.
+3. Poll `element.get_text()`, or `d.get_clipboard()` when `verify_mode == "clipboard"`; when `verify_mode == "confirm"`, wait for **Done** on the bar without polling an input field.
 4. Record `time.perf_counter()`:
    1. `t_ready`: field focused and empty.
    2. `t_first_input`: first non-empty character.
@@ -280,7 +280,7 @@ Each trial:
    2. Without a voice the old timing stands: `timeout_s` counts from the bell.
 5. Score pass or fail, the character diff, the gap since the previous trial, and WPM from `t_first_input` to `t_complete`. Advance within 50 ms. The human does not touch the host keyboard or mouse during the batch.
 
-A trial is a pydantic model: `prompt`, `expect`, `verify_mode` (`text` or `clipboard`), `sentinel`, `timeout_s`, optional `shade` (the action the phone shade shows; the prompt stays on the computer), optional `package` / `activity` / `resource_id` / `click_resource_id`, `clear_field` (default true; false on a clipboard trial that must copy the text just typed), optional `cue_on_device`, optional `speak` (the spoken action), `start_wait_s` and `max_reprompts` (suite, phase or trial level).
+A trial is a pydantic model: `prompt`, `expect` (optional for `confirm`), `verify_mode` (`text`, `clipboard`, or `confirm`), `sentinel`, `timeout_s`, optional `shade` (the action the phone shade shows; the prompt stays on the computer), optional `package` / `activity` / `action` / `data_uri` / `extras` / `resource_id` / `click_resource_id`, `clear_field` (default true; false on a clipboard trial that must copy the text just typed), optional `cue_on_device`, optional `speak` (the spoken action), `start_wait_s` and `max_reprompts` (suite, phase or trial level). Whenever a step needs a specific screen or setting, open it directly with `action`/`data_uri`/`extras` (and `verify_mode: confirm` when no typing is expected), and include the exact verified on-screen menu path and/or in-app search query in both `prompt` and `shade` whenever human navigation is needed.
 
 ## 6. MCP server (`qa/plektra_qa/mcp_server.py`)
 

@@ -108,12 +108,19 @@ def device_status() -> dict[str, object]:
 
 
 @mcp.tool()
-def teleport_and_prep_input(package: str, activity: str, field_resource_id: str) -> dict[str, object]:
-    """Jump to an activity and focus and clear the named input."""
+def teleport_and_prep_input(
+    package: str,
+    activity: str,
+    field_resource_id: str,
+    action: str | None = None,
+    data_uri: str | None = None,
+    extras: dict[str, Any] | None = None,
+) -> dict[str, object]:
+    """Jump to an activity (optionally via action/data_uri/extras deep link) and focus and clear the named input."""
     _device, controller = _session()
     with _phone_lock(), ScreenGate(require_serial(), allowed_packages={package}) as gate:
         gate.hold(f"Opening {package}")
-        controller.teleport_to_activity(package, activity)
+        controller.teleport_to_activity(package, activity, action=action, data_uri=data_uri, extras=extras)
         element = controller.focus_and_clear(resource_id=field_resource_id)
         info = obj_info(element.info())
     return info
