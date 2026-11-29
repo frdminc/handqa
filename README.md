@@ -342,6 +342,8 @@ The keymap is read once at the start. Change a key setting during a run and the 
 
 ## 8. Use it from an AI agent (MCP)
 
+Agents that load skills can start with the [handqa agent skill](skills/handqa/SKILL.md).
+
 `just qa-mcp` serves the MCP server `handqa-mcp` on stdio. Tools:
 
 | Tool | Does |
