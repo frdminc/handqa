@@ -51,12 +51,15 @@ REPROMPT = "Still waiting. "
 
 class ChordTrial(BaseModel):
     prompt: str
-    expect: str
+    expect: str = ""
     verify_mode: str = "text"
     sentinel: str = "\n"
     timeout_s: float | None = None  # None: wait for the person without a limit
     package: str | None = None
     activity: str | None = None
+    action: str | None = None
+    data_uri: str | None = None
+    extras: dict[str, Any] | None = None
     resource_id: str | None = None
     text_hint: str | None = None
     click_resource_id: str | None = None
@@ -235,6 +238,10 @@ def read_suite(path: Path, keymap: Keymap | None = None) -> Suite:
                 "start_resource_id": phase.get("start_resource_id"),
                 "package": phase.get("package"),
                 "activity": phase.get("activity"),
+                "action": phase.get("action"),
+                "data_uri": phase.get("data_uri"),
+                "extras": phase.get("extras"),
+                "verify_mode": phase.get("verify_mode", "text"),
                 "probe_field": phase.get("probe_field"),
                 "prefill": phase.get("prefill"),
                 "software_keyboard": phase.get("software_keyboard", data.get("software_keyboard", "hidden")),
@@ -252,7 +259,7 @@ def read_suite(path: Path, keymap: Keymap | None = None) -> Suite:
     return Suite(trials, check_repeats(trials, data.get("repeat_reason"), path.name))
 
 
-SETUP_FIELDS = ("package", "activity", "click_resource_id")  # what opens a phase's screen
+SETUP_FIELDS = ("package", "activity", "action", "data_uri", "extras", "click_resource_id")  # what opens a phase's screen
 
 
 def _borrowed(trial: ChordTrial, peers: list[ChordTrial]) -> dict[str, Any]:
@@ -432,10 +439,22 @@ def _leave_open_note(device: Any, trial: ChordTrial) -> bool:
 def _open_target(controller: ScreenController, trial: ChordTrial) -> Any:
     device = controller.device
     if trial.package and trial.activity:
-        controller.teleport_to_activity(trial.package, trial.activity)
+        controller.teleport_to_activity(
+            trial.package,
+            trial.activity,
+            action=trial.action,
+            data_uri=trial.data_uri,
+            extras=trial.extras,
+        )
     if _leave_open_note(device, trial) and trial.package and trial.activity:
         if not device(resourceId=trial.click_resource_id).exists():
-            controller.teleport_to_activity(trial.package, trial.activity)  # Back went past the list
+            controller.teleport_to_activity(
+                trial.package,
+                trial.activity,
+                action=trial.action,
+                data_uri=trial.data_uri,
+                extras=trial.extras,
+            )  # Back went past the list
     if trial.click_resource_id:
         field_seen = clicked = False
         deadline = time.perf_counter() + 3
@@ -458,6 +477,8 @@ def _open_target(controller: ScreenController, trial: ChordTrial) -> Any:
                 time.sleep(POLL_S)
         if not (clicked or field_seen):
             raise RuntimeError(f"click target not found: {trial.click_resource_id}")
+    if trial.verify_mode == "confirm" and not trial.resource_id and not trial.text_hint:
+        return None
     return controller.focus_and_clear(
         resource_id=trial.resource_id,
         text_hint=trial.text_hint,
@@ -505,6 +526,10 @@ class _Screens:
         """Open the screen for trial `index` and return the field that has the focus."""
         trial = self.trials[index]
         setup = _setup_of(self.trials, index)
+        if trial.verify_mode == "confirm" and not trial.resource_id and not trial.text_hint:
+            _open_target(self.controller, setup)
+            self.begun.add(trial.phase)
+            return None
         if self.probe is not None and is_bench(setup.package, setup.activity):
             return self._bench(trial, setup, trial.number or index + 1)
         key = trial.phase or f"#{index}"
@@ -894,6 +919,7 @@ def _run_trials(
             voice.start()
         first: float | None = None
         complete: float | None = None
+        confirmed = False
         observed = baseline
         # With a voice the human gets reprompts instead of a fixed start window.
         deadline = float("inf") if voice.active else ready + idle_s_for(trial)
@@ -911,27 +937,30 @@ def _run_trials(
                     voice.interrupt()
                     error = STOPPED
                     break
-            try:
-                observed = _read_observed(trial, element, device, controller)
-                lost_since = None
-            except Exception as exc:  # focus moving, the person left the app, or the field went away
-                # Never end a trial under the person's hands: with the bar they decide (2026-11-25).
-                if lost_since is None:
-                    lost_since = now
-                    console.print(f"trial {number}: field unreadable ({type(exc).__name__}), still waiting")
-                if overlay is None and now - lost_since >= FIELD_LOST_GRACE_S:
-                    error = f"field lost: {type(exc).__name__}"
-                    break
-            changed = observed != baseline
-            if observed != last_seen:
-                last_seen = observed
-                last_change = now
-                matched_at = None
-                if first is not None:
-                    deadline = last_change + idle_after_input(trial)  # the timeout is idle time, not total time
-            if changed and first is None and strip_sentinel(observed, trial.sentinel) != "":
-                first = time.perf_counter()
-                deadline = first + idle_after_input(trial)
+            if trial.verify_mode != "confirm":
+                try:
+                    observed = _read_observed(trial, element, device, controller)
+                    lost_since = None
+                except Exception as exc:  # focus moving, the person left the app, or the field went away
+                    # Never end a trial under the person's hands: with the bar they decide (2026-11-25).
+                    if lost_since is None:
+                        lost_since = now
+                        console.print(f"trial {number}: field unreadable ({type(exc).__name__}), still waiting")
+                    if overlay is None and now - lost_since >= FIELD_LOST_GRACE_S:
+                        error = f"field lost: {type(exc).__name__}"
+                        break
+                changed = observed != baseline
+                if observed != last_seen:
+                    last_seen = observed
+                    last_change = now
+                    matched_at = None
+                    if first is not None:
+                        deadline = last_change + idle_after_input(trial)  # the timeout is idle time, not total time
+                if changed and first is None and strip_sentinel(observed, trial.sentinel) != "":
+                    first = time.perf_counter()
+                    deadline = first + idle_after_input(trial)
+            else:
+                changed = False
             if overlay is not None:
                 button = overlay.pressed()
                 if button in ("done", "next", "stop"):
@@ -948,11 +977,15 @@ def _run_trials(
                     break
                 if button == "done":
                     complete = time.perf_counter()  # the person says it is finished
-                    time.sleep(DONE_SETTLE_S)  # a last key or an autocorrect commit may still land
-                    try:
-                        observed = _read_observed(trial, element, device, controller)
-                    except Exception as exc:
-                        error = f"field lost: {type(exc).__name__}"
+                    if trial.verify_mode == "confirm":
+                        confirmed = True
+                        observed = trial.expect or "confirmed"
+                    else:
+                        time.sleep(DONE_SETTLE_S)  # a last key or an autocorrect commit may still land
+                        try:
+                            observed = _read_observed(trial, element, device, controller)
+                        except Exception as exc:
+                            error = f"field lost: {type(exc).__name__}"
                     break
             elif changed and trial_matched(observed, trial.expect, trial.sentinel, trial.expect_ci_first):
                 if matched_at is None:
@@ -987,7 +1020,10 @@ def _run_trials(
         if complete is None:
             complete = time.perf_counter()
         compared = strip_sentinel(observed, trial.sentinel)
-        passed = error == "" and trial_matched(observed, trial.expect, trial.sentinel, trial.expect_ci_first)
+        passed = error == "" and (
+            confirmed if trial.verify_mode == "confirm"
+            else trial_matched(observed, trial.expect, trial.sentinel, trial.expect_ci_first)
+        )
         gap = None if previous_complete is None else round(ready - previous_complete, 4)
         report, log = None, ""
         if benched:
@@ -999,7 +1035,7 @@ def _run_trials(
             observed=compared,
             passed=passed,
             number=number,
-            accuracy=0.0 if error else accuracy(compared, trial.expect),
+            accuracy=1.0 if passed and trial.verify_mode == "confirm" else (0.0 if error else accuracy(compared, trial.expect)),
             diff="" if passed else (error or character_diff(compared, trial.expect)),
             wpm=words_per_minute(compared, first, complete),
             t_ready=ready,

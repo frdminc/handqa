@@ -34,6 +34,8 @@ Set `more_coming=true` only when another batch will follow immediately. If you t
 
 Set `human_said_go=true` only when the person just said go in chat for this batch, after settling recording. The card and voice still run first. See [README §8, rules 6 and 7](../../README.md#8-use-it-from-an-ai-agent-mcp).
 
+Never make the person hunt for a screen, setting, or feature: open it directly from the harness (`action`, `data_uri`, `extras`, with `verify_mode: confirm` for non-typing UI steps) whenever supported, and whenever in-app navigation is still needed, give the exact verified menu path and/or exact in-app search query in both the prompt and shade card. See [README §8, rule 12](../../README.md#8-use-it-from-an-ai-agent-mcp).
+
 ## Reading results
 
 Use the report's `recording` path to tell the person where the MP4 landed. The default directory is `~/handqa-recordings/`. See [README §4](../../README.md#record-a-run-to-share-on-by-default).
@@ -42,7 +44,7 @@ Treat `fault: typo` as the person's typing error. Repeat a failure in a separate
 
 ## Where the truth lives
 
-This skill deliberately leaves the tool table and eleven rules in [README §8](../../README.md#8-use-it-from-an-ai-agent-mcp). Read that section before every run. The full specification is in [docs/firerpa-hitl.md](../../docs/firerpa-hitl.md).
+This skill deliberately leaves the tool table and twelve rules in [README §8](../../README.md#8-use-it-from-an-ai-agent-mcp). Read that section before every run. The full specification is in [docs/firerpa-hitl.md](../../docs/firerpa-hitl.md).
 
 ## Registering the MCP server
 

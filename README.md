@@ -368,6 +368,7 @@ Rules for agents:
 9. Ask a person for the same action at most 3 times in a batch (section 6). `repeat_reason` is for the rare case that really needs more; it is not a way past the check.
 10. Tell the person the truth about what comes next: pass `--more-coming` (CLI) or `more_coming=true` only when you will start another batch right after, and run `just qa-release` or call `release_phone` if you then do not.
 11. Aim each batch at about 10 minutes of continuous human work: collect the pending checks into one suite rather than asking for a start several times for short runs (djbclark, 2026-11-25). Rule 9 still limits repeats of one action. Where you can, check a new step without the person first, so a design error does not waste the batch.
+12. Never make the person hunt for a screen, setting, or feature (djbclark, 2026-11-29). Whenever a step needs a specific screen or setting, open it directly from the harness (using `action`, `data_uri`, and/or `extras` on the phase or trial — e.g. a deep-link URI — and `verify_mode: confirm` for non-typing UI checks) whenever supported. Whenever the person must still navigate inside an app, include the exact verified on-screen menu path and/or the exact search query to type into the in-app search box in both the prompt and shade card — never vague or guessed menu names. Verify deep links and menu paths before starting the batch.
 
 [docs/firerpa-hitl.md](docs/firerpa-hitl.md) is the full specification. It is written as a build prompt for an agent.
 
