@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import inspect
 import re
 import time
 from collections.abc import Callable
@@ -24,6 +25,7 @@ from handqa.button_bar import ButtonBar
 from handqa.probe import FIELDS as BENCH_FIELDS
 from handqa.probe import ProbeRun, field_of, is_bench, report_lines
 from handqa.probe import resource_id as bench_id
+from handqa.screen_gate import IME_COMPONENT_RE
 from handqa.speech import Speaker
 
 POLL_S = 0.025
@@ -60,6 +62,7 @@ class ChordTrial(BaseModel):
     action: str | None = None
     data_uri: str | None = None
     extras: dict[str, Any] | None = None
+    ime: str | None = None
     resource_id: str | None = None
     text_hint: str | None = None
     click_resource_id: str | None = None
@@ -98,6 +101,18 @@ class ChordTrial(BaseModel):
         if unknown:
             raise ValueError(f"no such test bench box: {', '.join(unknown)} (boxes: {', '.join(BENCH_FIELDS)})")
         return value
+
+    @field_validator("ime")
+    @classmethod
+    def _ime_component(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        if not IME_COMPONENT_RE.fullmatch(stripped):
+            raise ValueError(f"invalid IME component id: {value!r}")
+        return stripped
 
 
 class TrialResult(BaseModel):
@@ -242,6 +257,7 @@ def read_suite(path: Path, keymap: Keymap | None = None) -> Suite:
                 "action": phase.get("action"),
                 "data_uri": phase.get("data_uri"),
                 "extras": phase.get("extras"),
+                "ime": phase.get("ime"),
                 "verify_mode": phase.get("verify_mode", "text"),
                 "probe_field": phase.get("probe_field"),
                 "prefill": phase.get("prefill"),
@@ -249,7 +265,7 @@ def read_suite(path: Path, keymap: Keymap | None = None) -> Suite:
                 "phase": phase_name,
             }
             for key, value in raw.items():
-                if value is not None:
+                if value is not None or key == "ime":
                     fields[key] = value
             fields = localise_texts(
                 fields, keymap, f"{path.name}, phase '{phase_name}', trial {len(trials) + 1}"
@@ -826,9 +842,16 @@ def _run_trials(
     index = 0
     redo_target: int | None = None  # the trial whose screen must be put back before it runs again
     handed_off = False
+    switched_ime = False
     keyboard_before = None
     keyboard_state = getattr(gate, "keyboard_state", None)
     restore_keyboard = getattr(gate, "restore_keyboard", None)
+    restore_accepts_require_shown = False
+    if callable(restore_keyboard):
+        try:
+            restore_accepts_require_shown = "require_shown" in inspect.signature(restore_keyboard).parameters
+        except (TypeError, ValueError):
+            restore_accepts_require_shown = False
     while True:
         if index >= len(trials):
             if overlay is None or not trials or not _end_card(overlay, speaker):
@@ -857,6 +880,16 @@ def _run_trials(
                 error = str(exc)
         if error == "":
             try:
+                if trial.ime:
+                    if hasattr(gate, "set_ime"):
+                        gate.set_ime(trial.ime)
+                        switched_ime = True
+                        keyboard_before = None
+                elif switched_ime:
+                    if hasattr(gate, "restore_default_ime"):
+                        gate.restore_default_ime()
+                    switched_ime = False
+                    keyboard_before = None
                 element = screens.prepare(index, redoing)
                 setup = _setup_of(trials, index)
                 benched = (
@@ -872,7 +905,12 @@ def _run_trials(
                 # Inspect the new field as well when focus changed: it can show or hide Android's IME window.
                 if keyboard_before is not None and trial.software_keyboard == "shown":
                     state = keyboard_state()
-                keyboard_ready = restore_keyboard(trial.software_keyboard, state)
+                if restore_accepts_require_shown:
+                    keyboard_ready = restore_keyboard(
+                        trial.software_keyboard, state, require_shown=element is not None
+                    )
+                else:
+                    keyboard_ready = restore_keyboard(trial.software_keyboard, state)
                 if keyboard_ready != state:
                     console.print(
                         f"T{number} keyboard restored: {state} → {keyboard_ready}", markup=False
