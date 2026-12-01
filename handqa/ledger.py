@@ -49,6 +49,9 @@ def trial_key(trial: Any) -> str:
     parts[1] = prompt
     if getattr(trial, "software_keyboard", "hidden") == "shown":
         parts.append("software_keyboard=shown")
+    trial_ime = (getattr(trial, "ime", None) or "").strip()
+    if trial_ime:
+        parts.append(f"ime={trial_ime}")
     return _hash(parts)
 
 

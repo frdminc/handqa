@@ -35,6 +35,8 @@ PREFS_PATH = plektra_profile.PREFS_PATH
 
 IME_ID = re.compile(r"(?m)^\s*mCurId=([^/\s]+)/")
 IME_SHOWN = re.compile(r"\bmInputShown=(true|false)\b")
+IME_COMPONENT_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+\Z")
+_IME_COMPONENT_RE = IME_COMPONENT_RE
 MODE_OVERRIDE = plektra_profile.MODE_OVERRIDE
 TOGGLE_ACTION = plektra_profile.TOGGLE_ACTION
 
@@ -233,6 +235,25 @@ restore_qa_keyboard_after_stop() {
         [ "$?" -eq 75 ] || return 1
     done
 }
+
+restore_extra_qa_keyboards_after_stop() {
+    for extra_journal in "$keyboard_journal".*; do
+        [ -f "$extra_journal" ] || continue
+        read -r saved_batch saved_package _ < "$extra_journal" || return 1
+        [ "$saved_batch" = "$keyboard_batch" ] || continue
+        case "$saved_package" in
+            rocks.pkb.plektra*) ;;
+            *) continue ;;
+        esac
+        (
+            keyboard_package="$saved_package"
+            keyboard_journal="$extra_journal"
+            keyboard_activity="$saved_package/$keyboard_toggle_class"
+            keyboard_receiver="$saved_package/$keyboard_receiver_class"
+            restore_qa_keyboard_after_stop
+        ) || return 1
+    done
+}
 """
 
 
@@ -271,15 +292,28 @@ class ScreenGate:
         self.took_screen = False  # True once an earlier run's stop mark is gone, so user_stopped() is this run's
         self._restored = False
         self._keyboard_package = keyboard_package()
+        self._active_keyboard_package: str | None = None
         self._keyboard_changed = False
+        self._keyboard_changed_packages: set[str] = set()
         self._keyboard_batch = secrets.token_hex(8)
+        self._saved_ime: str | None = None
+        self._expected_ime: str | None = None
+        self._ime_changed = False
 
     def __enter__(self) -> ScreenGate:
         self._restored = False
+        self._active_keyboard_package = None
         self._keyboard_changed = False
+        self._keyboard_changed_packages = set()
         self._keyboard_batch = secrets.token_hex(8)
+        self._expected_ime = None
+        self._ime_changed = False
         self._retire_previous_watcher()
         self._saved_heads = self._get("global", HEADS_UP_KEY).strip()
+        try:
+            self._saved_ime = self._get("secure", "default_input_method").strip()
+        except Exception:
+            self._saved_ime = None
         timeout = self._digits("system", TIMEOUT_KEY)
         if timeout == AWAKE_MS:
             self._restore()
@@ -327,25 +361,87 @@ class ScreenGate:
                 "display inversion did not turn on (or the card was not posted); refusing to control the screen"
             )
 
-    def keyboard_state(self) -> KeyboardState:
+    def _switch_ime_and_verify(self, wanted: str) -> None:
+        if self._get("secure", "default_input_method").strip() == wanted:
+            return
+        self._shell(["ime", "set", wanted])
+        for _ in range(10):
+            if self._get("secure", "default_input_method").strip() == wanted:
+                return
+            self._sleep(0.1)
+        raise RuntimeError(f"active IME did not become {wanted}")
+
+    def set_ime(self, ime_id: str) -> None:
+        """Switch Android's active input method and track it for exit/stop-card restoration."""
+        wanted = ime_id.strip()
+        if not wanted:
+            return
+        if not IME_COMPONENT_RE.fullmatch(wanted):
+            raise ValueError(f"invalid IME component id: {wanted!r}")
+        if self.took_screen and (
+            not self._saved_ime or self._saved_ime == "null" or not IME_COMPONENT_RE.fullmatch(self._saved_ime)
+        ):
+            raise RuntimeError("cannot switch IME without saved initial IME on phone watcher")
+        current = self._get("secure", "default_input_method").strip()
+        if (
+            not self.took_screen
+            and self._saved_ime is None
+            and current
+            and current != "null"
+            and IME_COMPONENT_RE.fullmatch(current)
+        ):
+            self._saved_ime = current
+        self._expected_ime = wanted
+        if current == wanted:
+            return
+        self._ime_changed = True
+        self._switch_ime_and_verify(wanted)
+
+    def restore_default_ime(self) -> None:
+        """Switch back to the initial IME before a trial with no explicit `ime:` setting."""
+        self._expected_ime = None
+        if (
+            self._ime_changed
+            and self._saved_ime
+            and self._saved_ime != "null"
+            and IME_COMPONENT_RE.fullmatch(self._saved_ime)
+        ):
+            self._switch_ime_and_verify(self._saved_ime)
+
+    def keyboard_state(self, *, allow_external: bool = False) -> KeyboardState:
         package = self._keyboard_package
         if not package or not is_plektra_package(package):
             raise RuntimeError(
                 "software_keyboard mode toggling requires a supported IME profile "
                 "(currently Plektra: set HANDQA_PROFILE=plektra and HANDQA_PACKAGE)"
             )
-        prefs = shell_line(["run-as", package, "cat", PREFS_PATH])
-        # Only return the two mode preferences. Keep the rest of the IME's XML on the phone.
+        # Read active IME and Plektra preferences in one shell call so switched Plektra
+        # packages and external IMEs both work without breaking single-call callers.
         pattern = shell_line(['name="software_keyboard_mode(_runtime_override)?"'])
+        prefs_path = shell_line([PREFS_PATH])
         script = (
-            f'prefs=$({prefs}) || exit 1; printf "%s\\n" "$prefs" | grep -E {pattern}; '
-            "dumpsys input_method | grep -E 'mCurId=|mInputShown='"
+            'im=$(dumpsys input_method | grep -E "mCurId=|mInputShown=") || true; '
+            'cur=$(printf "%s\\n" "$im" | sed -n "s/.*mCurId=\\([^/]*\\)\\/.*/\\1/p" | head -n 1); '
+            'case "$cur" in rocks.pkb.plektra*|' + shlex.quote(package) + ') '
+            f'prefs=$(run-as "$cur" cat {prefs_path}) || exit 1; '
+            f'printf "%s\\n" "$prefs" | grep -E {pattern} ;; '
+            'esac; '
+            'printf "%s\\n" "$im"'
         )
         data = self._shell(["sh", "-c", script])
         ime = IME_ID.search(data)
         shown = IME_SHOWN.search(data)
-        if ime is None or ime[1] != package or shown is None:
+        if ime is None or shown is None:
             raise RuntimeError(f"could not read the active IME window for {package}")
+        cur_pkg = ime[1]
+        if not cur_pkg.startswith("rocks.pkb.plektra") and cur_pkg != package:
+            if allow_external or (
+                self._expected_ime is not None and cur_pkg == self._expected_ime.partition("/")[0]
+            ):
+                self._active_keyboard_package = None
+                return KeyboardState(None, "external", shown[1] == "true")
+            raise RuntimeError(f"active IME is {cur_pkg}, expected {package}")
+        self._active_keyboard_package = cur_pkg
         values = {}
         for line in data.splitlines():
             if line.lstrip().startswith("<string "):
@@ -357,16 +453,34 @@ class ScreenGate:
         # its compact control bar as an input window, so mInputShown alone cannot distinguish it.
         return KeyboardState(override, mode, shown[1] == "true")
 
-    def restore_keyboard(self, wanted: str, state: KeyboardState) -> KeyboardState:
-        showing = wanted == "shown"
-        mode = "force_virtual" if showing else "force_hardware"
-        if (state.mode == mode and (not showing or state.view_shown)) or (not showing and state.mode == "auto"):
+    def restore_keyboard(
+        self,
+        wanted: str,
+        state: KeyboardState,
+        *,
+        require_shown: bool = True,
+        allow_external: bool = False,
+    ) -> KeyboardState:
+        if state.mode == "external":
+            if not allow_external and (
+                self._expected_ime is None or self._expected_ime.startswith("rocks.pkb.plektra")
+            ):
+                raise RuntimeError("external IME is only allowed on trials with ime set")
+            if wanted == "shown":
+                raise RuntimeError("software_keyboard: shown requires a Plektra IME, not an external IME")
+            return state
+        showing = wanted == "shown" and require_shown
+        mode = "force_virtual" if wanted == "shown" else "force_hardware"
+        if (state.mode == mode and (not showing or state.view_shown)) or (wanted != "shown" and state.mode == "auto"):
             return state
 
+        target_pkg = self._active_keyboard_package or self._keyboard_package
         if state.mode != mode:
             self._keyboard_changed = True
+            if target_pkg:
+                self._keyboard_changed_packages.add(target_pkg)
             try:
-                self._shell(["sh", "-c", self._keyboard_script("change_qa_keyboard")])
+                self._shell(["sh", "-c", self._keyboard_script("change_qa_keyboard", package=target_pkg)])
             except RuntimeError as exc:
                 raise RuntimeError("could not change the software keyboard with phone-side rollback") from exc
         for _ in range(4):
@@ -428,12 +542,27 @@ class ScreenGate:
         # Write the release file before snoozing. A missing stop card is a
         # swipe only when this file is absent, so exit is not an abort.
         self._release_awake()
-        if self._keyboard_changed:
+        self._expected_ime = None
+        if (
+            self._ime_changed
+            and self._saved_ime
+            and self._saved_ime != "null"
+            and IME_COMPONENT_RE.fullmatch(self._saved_ime)
+        ):
             try:
-                self._shell(["sh", "-c", self._keyboard_script("restore_qa_keyboard")])
-            except RuntimeError:
-                print("QA could not verify that the original keyboard mode was restored.", file=sys.stderr)
+                self._switch_ime_and_verify(self._saved_ime)
+            except Exception as exc:
+                print(f"QA could not verify that the original IME was restored: {exc}", file=sys.stderr)
+            self._ime_changed = False
+        if self._keyboard_changed:
+            restore_pkgs = sorted(self._keyboard_changed_packages) or ([self._keyboard_package] if self._keyboard_package else [])
+            for pkg in restore_pkgs:
+                try:
+                    self._shell(["sh", "-c", self._keyboard_script("restore_qa_keyboard", package=pkg)])
+                except RuntimeError:
+                    print("QA could not verify that the original keyboard mode was restored.", file=sys.stderr)
             self._keyboard_changed = False
+            self._keyboard_changed_packages.clear()
         self._set_inversion(False)
         self._snooze_ours()
         saved = self._saved_heads
@@ -532,13 +661,14 @@ class ScreenGate:
         )
         self._shell(["sh", "-c", start])
 
-    def _keyboard_script(self, action: str) -> str:
-        package = self._keyboard_package
+    def _keyboard_script(self, action: str, package: str | None = None) -> str:
+        package = package or self._keyboard_package
         if not package or not is_plektra_package(package):
             raise RuntimeError(
                 "software_keyboard mode toggling requires a supported IME profile "
                 "(currently Plektra: set HANDQA_PROFILE=plektra and HANDQA_PACKAGE)"
             )
+        journal = KEYBOARD_JOURNAL if package == self._keyboard_package else f"{KEYBOARD_JOURNAL}.{package}"
         values = {
             "package": package,
             "batch": self._keyboard_batch,
@@ -547,7 +677,9 @@ class ScreenGate:
             "action": TOGGLE_ACTION,
             "activity": f"{package}/{plektra_profile.TOGGLE_ACTIVITY_CLASS}",
             "receiver": f"{package}/{plektra_profile.TEST_RECEIVER_CLASS}",
-            "journal": KEYBOARD_JOURNAL,
+            "toggle_class": plektra_profile.TOGGLE_ACTIVITY_CLASS,
+            "receiver_class": plektra_profile.TEST_RECEIVER_CLASS,
+            "journal": journal,
             "lock": KEYBOARD_LOCK,
             "stop": AWAKE_STOPPED,
             "release": AWAKE_RELEASE,
@@ -623,9 +755,14 @@ class ScreenGate:
                 'done < "$notes"',
             ]
         )
+        if self._saved_ime and self._saved_ime != "null" and IME_COMPONENT_RE.fullmatch(self._saved_ime):
+            lines.append(f"ime set {shlex.quote(self._saved_ime)} >/dev/null 2>&1 || true")
         if self._keyboard_package and is_plektra_package(self._keyboard_package):
             lines.append(
-                self._keyboard_script('restore_qa_keyboard_after_stop || echo "keyboard mode restore failed"')
+                self._keyboard_script(
+                    'restore_qa_keyboard_after_stop || echo "keyboard mode restore failed"\n'
+                    'restore_extra_qa_keyboards_after_stop || echo "keyboard mode restore failed"'
+                )
             )
         lines.extend(
             [
