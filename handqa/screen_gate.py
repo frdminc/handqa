@@ -16,6 +16,7 @@ inversion and that wake lock on the phone even when the computer run is gone.
 from __future__ import annotations
 
 import base64
+import math
 import os
 import re
 import secrets
@@ -58,6 +59,10 @@ STAY_KEY = "stay_on_while_plugged_in"
 NOTIFY_TAG = "handqa-presence"
 STOP_TAG = "handqa-stop"
 START_TAG = "handqa-start"
+UNLOCK_TAG = "handqa-unlock"
+UNLOCK_POLL_S = 2.0
+UNLOCK_TITLE = "Unlock phone to start QA"
+UNLOCK_BODY = "Unlock the phone; then press Start when asked."
 # The end-of-batch card (end_state.py). It must outlive the run: never add it to anything that snoozes.
 STATE_TAG = "handqa-state"
 RETIRE_WAIT_S = 10.0  # how long an earlier run's phone watcher may take to restore the settings
@@ -129,6 +134,72 @@ def unsnooze(shell: Shell, wanted: Callable[[str], bool]) -> None:
             shell(["cmd", "notification", "unsnooze", key])
         except Exception:
             continue
+
+
+def _snooze_tags(shell: Shell, tags: set[str]) -> None:
+    try:
+        listing = shell(["cmd", "notification", "list"])
+    except Exception:
+        return
+    for line in listing.splitlines():
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) >= 4 and parts[3] in tags:
+            try:
+                shell(["cmd", "notification", "snooze", "--for", SNOOZE_MS, line.strip()])
+            except Exception:
+                continue
+
+
+def is_locked_window_dump(text: str) -> bool:
+    """True when `dumpsys window` reports a locked or dreaming keyguard."""
+    return any(marker in text for marker in _LOCK_MARKERS)
+
+
+def wait_for_unlock(
+    serial: str,
+    *,
+    timeout_s: float | None = 900.0,
+    poll_s: float = UNLOCK_POLL_S,
+    shell: Shell | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    on_locked: Callable[[], None] | None = None,
+) -> bool:
+    """Wake the screen and poll ADB with zero model tokens until unlocked.
+
+    Returns True if the phone started locked and waited to unlock, False if already unlocked.
+    """
+    run_shell = shell or (lambda args: adb_shell(serial, args))
+    if not math.isfinite(poll_s) or poll_s <= 0:
+        raise ValueError("poll_s must be finite and positive")
+    if timeout_s is not None and not math.isfinite(timeout_s):
+        raise ValueError("timeout_s must be finite or None")
+    run_shell(["input", "keyevent", "KEYCODE_WAKEUP"])
+    run_shell(["wm", "dismiss-keyguard"])
+    if not is_locked_window_dump(run_shell(["dumpsys", "window"])):
+        return False
+    if timeout_s is not None and timeout_s <= 0:
+        raise RuntimeError("Unlock the phone once. The harness will not enter a PIN.")
+
+    unsnooze(run_shell, lambda tag: tag == UNLOCK_TAG)
+    run_shell(["cmd", "notification", "post", "-t", UNLOCK_TITLE, UNLOCK_TAG, UNLOCK_BODY])
+    if on_locked is not None:
+        on_locked()
+
+    elapsed = 0.0
+    try:
+        while True:
+            if timeout_s is not None and elapsed >= timeout_s:
+                raise RuntimeError("Unlock the phone once. The harness will not enter a PIN.")
+            step_s = poll_s if timeout_s is None else min(poll_s, timeout_s - elapsed)
+            iter_started = time.monotonic()
+            sleep(step_s)
+            run_shell(["wm", "dismiss-keyguard"])
+            unlocked = not is_locked_window_dump(run_shell(["dumpsys", "window"]))
+            elapsed += max(step_s, time.monotonic() - iter_started)
+            if unlocked:
+                return True
+    finally:
+        _snooze_tags(run_shell, {UNLOCK_TAG})
 
 
 def _heads_restore_line(saved: str) -> str:
@@ -274,6 +345,9 @@ class ScreenGate:
         countdown_s: float = 10,
         read_s: float = 4,
         overlay_package: str | None = None,
+        wait_unlock_s: float | None = 0.0,
+        unlock_poll_s: float = UNLOCK_POLL_S,
+        on_locked: Callable[[], None] | None = None,
     ) -> None:
         self.overlay_package = overlay_package  # the button-bar app; the phone watcher hides its bar on exit
         if not serial.strip():
@@ -286,6 +360,9 @@ class ScreenGate:
             self.allowed.update(allowed_packages)
         self.countdown_s = countdown_s
         self.read_s = read_s
+        self.wait_unlock_s = wait_unlock_s
+        self.unlock_poll_s = unlock_poll_s
+        self.on_locked = on_locked
         self._saved_heads: str | None = None
         self._saved_timeout: str | None = None
         self._saved_stay: str | None = None
@@ -309,29 +386,36 @@ class ScreenGate:
         self._expected_ime = None
         self._ime_changed = False
         self._retire_previous_watcher()
-        self._saved_heads = self._get("global", HEADS_UP_KEY).strip()
+        self._saved_heads = None
+        self._saved_timeout = None
+        self._saved_stay = None
+        heads = self._get("global", HEADS_UP_KEY).strip()
         try:
             self._saved_ime = self._get("secure", "default_input_method").strip()
         except Exception:
             self._saved_ime = None
         timeout = self._digits("system", TIMEOUT_KEY)
         if timeout == AWAKE_MS:
+            self._saved_heads = heads
+            self._saved_timeout = timeout
+            self._saved_stay = self._digits("global", STAY_KEY)
             self._restore()
             raise RuntimeError(
                 f"{TIMEOUT_KEY} is {AWAKE_MS} (this harness's own stay-awake value, left by a run that did not "
                 "restore it); set the real screen timeout first, e.g. settings put system screen_off_timeout 60000"
             )
         stay = self._digits("global", STAY_KEY)
-        self._saved_timeout = timeout
-        self._saved_stay = stay
         try:
+            self._wake_and_unlock()
+            self._saved_heads = heads
             self._put("global", HEADS_UP_KEY, "0")
             if self._get("global", HEADS_UP_KEY).strip() != "0":
                 raise RuntimeError(
                     "heads-up notifications stayed on; refusing to control the screen"
                 )
+            self._saved_timeout = timeout
+            self._saved_stay = stay
             self._hold_awake()
-            self._wake_and_unlock()
             self._shell(["sh", "-c", f"rm -f {AWAKE_STOPPED}"])
             self.took_screen = True
             self._unsnooze_ours()
@@ -340,7 +424,7 @@ class ScreenGate:
             self._wait_for_stop_card()
             self._collapse()
             self._gate()
-        except Exception:
+        except BaseException:
             self._restore()
             raise
         return self
@@ -612,11 +696,14 @@ class ScreenGate:
             raise RuntimeError("stay-awake did not stick; refusing to control the screen")
 
     def _wake_and_unlock(self) -> None:
-        self._shell(["input", "keyevent", "KEYCODE_WAKEUP"])
-        self._shell(["wm", "dismiss-keyguard"])
-        text = self._shell(["dumpsys", "window"])
-        if any(marker in text for marker in _LOCK_MARKERS):
-            raise RuntimeError("Unlock the phone once. The harness will not enter a PIN.")
+        wait_for_unlock(
+            self.serial,
+            timeout_s=self.wait_unlock_s,
+            poll_s=self.unlock_poll_s,
+            shell=self._shell,
+            sleep=self._sleep,
+            on_locked=self.on_locked,
+        )
 
     def _retire_previous_watcher(self) -> None:
         if self._watcher_alive():
@@ -748,7 +835,7 @@ class ScreenGate:
                 "while IFS= read -r row; do",
                 '  case "$row" in',
                 (
-                    f'    *"|{STOP_TAG}|"*|*"|{NOTIFY_TAG}|"*|*"|{START_TAG}|"*) '
+                    f'    *"|{STOP_TAG}|"*|*"|{NOTIFY_TAG}|"*|*"|{START_TAG}|"*|*"|{UNLOCK_TAG}|"*) '
                     f'cmd notification snooze --for {SNOOZE_MS} "$row" || true ;;'
                 ),
                 "  esac",
@@ -815,19 +902,7 @@ class ScreenGate:
         raise RuntimeError("stop card did not appear; refusing to control the screen")
 
     def _snooze_ours(self) -> None:
-        try:
-            listing = self._shell(["cmd", "notification", "list"])
-        except Exception:
-            return
-        for line in listing.splitlines():
-            parts = [part.strip() for part in line.split("|")]
-            if len(parts) >= 4 and parts[3] in {NOTIFY_TAG, STOP_TAG, START_TAG}:
-                try:
-                    self._shell(
-                        ["cmd", "notification", "snooze", "--for", SNOOZE_MS, line.strip()]
-                    )
-                except Exception:
-                    continue
+        _snooze_tags(self._shell, {NOTIFY_TAG, STOP_TAG, START_TAG, UNLOCK_TAG})
 
     def _collapse(self) -> None:
         try:
