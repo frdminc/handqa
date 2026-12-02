@@ -13,9 +13,9 @@ android {
         applicationId = "dev.hitlbar.overlay"
         minSdk = 30
         targetSdk = 36
-        // The host reads it: from 2 the app shows the wait card itself on a tap, from 3 it has the test bench, from 6 inline user notes.
-        versionCode = 6
-        versionName = "0.5.0"
+        // The host reads it: from 2 the app shows the wait card itself on a tap, from 3 it has the test bench, from 6 inline user notes, from 7 the test bench blocks Autofill UI from hiding the overlay bar.
+        versionCode = 7
+        versionName = "0.5.1"
     }
 
     compileOptions {
