@@ -32,6 +32,10 @@ qa-demo *flags:
 qa-release *flags:
     cd "{{ justfile_directory() }}" && uv run --python 3.14 handqa release {{ flags }}
 
+# Block on host (0 tokens) until the phone is unlocked.
+qa-wait-unlock *flags:
+    cd "{{ justfile_directory() }}" && uv run --python 3.14 handqa wait-unlock {{ flags }}
+
 # Print the screen, shade and spoken versions of key tokens, e.g. just qa-keys "<Ctrl+A>, then <Ctrl+C>".
 # Live keymap from the phone when ADB_TARGET is set, else the profile.
 qa-keys text:

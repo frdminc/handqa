@@ -29,7 +29,7 @@ from handqa.keys import Flavor, KeyNamingError, KeyResolutionError, LiveReadErro
 from handqa.button_bar import DEFAULT_PACKAGE, ButtonBar, OverlayError
 from handqa.probe import bench_run, fault_summary
 from handqa.recording import RecordingError, recording
-from handqa.screen_gate import ScreenGate, require_serial
+from handqa.screen_gate import UNLOCK_POLL_S, ScreenGate, require_serial, wait_for_unlock
 from handqa.speech import Speaker
 from handqa.start_gate import StartGate, StartGateError, batch_instruction
 
@@ -136,6 +136,11 @@ def run(
         help="Another batch follows this one: at the end the person is told to wait and leave the phone. Without "
         "it they are told the phone may be used normally. If the promised batch will not run: handqa release.",
     ),
+    wait_unlock: float = typer.Option(
+        900.0,
+        "--wait-unlock",
+        help="Seconds to poll on host (0 tokens) when the phone is locked before StartGate (0 = fail immediately; <0 = wait without timeout).",
+    ),
 ) -> None:
     """Run a YAML suite. A person drives the phone; the host prepares fields and checks output.
 
@@ -170,7 +175,7 @@ def run(
     try:
         _run_locked(
             suite, all_trials, build, target, serial, record, panel, record_dir, bar, bar_package, redo,
-            more_coming=more_coming, repeat_reason=repeat_reason,
+            more_coming=more_coming, repeat_reason=repeat_reason, wait_unlock=wait_unlock,
         )
     finally:
         runlock.release(serial)
@@ -179,7 +184,7 @@ def run(
 def _run_locked(
     suite: Path, all_trials: list[Any], build: str, target: str, serial: str, record: bool, panel: bool,
     record_dir: Path | None, bar: bool, bar_package: str, redo: bool,
-    more_coming: bool = False, repeat_reason: str = "",
+    more_coming: bool = False, repeat_reason: str = "", wait_unlock: float = 900.0,
 ) -> None:
     ledger = Ledger(suite.stem, build)
     trials = all_trials
@@ -199,11 +204,24 @@ def _run_locked(
     by_number = {trial.number: trial for trial in trials}
     controller = ScreenController(open_device())
     install_watchers(controller.device)
-    gate = ScreenGate(
-        target, allowed_packages=allowed_packages(all_trials), overlay_package=bar_package if bar else None
-    )
     speaker = Speaker()
     console.print(f"voice: {speaker.backend} (HANDQA_VOICE=auto|kokoro|say|espeak|off)")
+    wait_unlock_s = None if wait_unlock < 0 else wait_unlock
+
+    def notify_locked() -> None:
+        console.print(
+            f"phone is locked: polling every {UNLOCK_POLL_S:g}s (0 tokens) until unlocked...",
+            markup=False,
+        )
+        speaker.say("Unlock the phone once; then start when asked.")
+
+    gate = ScreenGate(
+        target,
+        allowed_packages=allowed_packages(all_trials),
+        overlay_package=bar_package if bar else None,
+        wait_unlock_s=wait_unlock_s,
+        on_locked=notify_locked,
+    )
     got: dict[int, Any] = {}  # latest result per trial: a redo replaces it
     recorder = None
     notice = EndNotice(target, more_coming=more_coming, speaker=speaker, console=console)
@@ -302,7 +320,7 @@ def _run_locked(
         console.print("interrupted: passes so far are kept.", markup=False)
         if not notice.started:
             console.print(RELEASE_HINT, markup=False)
-    except (RecordingError, StartGateError, OverlayError, RuntimeError) as exc:
+    except (RecordingError, StartGateError, OverlayError, RuntimeError, ValueError) as exc:
         typer.echo(f"refused: {exc}", err=True)
         if not notice.started:
             typer.echo(RELEASE_HINT, err=True)
@@ -455,6 +473,31 @@ def release(
         typer.echo("release failed: the notification could not be posted on the phone", err=True)
         raise typer.Exit(code=1)
     console.print("the phone has been released.", markup=False)
+
+
+@app.command("wait-unlock")
+def wait_unlock_cmd(
+    timeout: float = typer.Option(
+        900.0, "--timeout", help="Seconds to poll on host until the phone unlocks (0 = check once; <0 = wait without timeout)."
+    ),
+    poll: float = typer.Option(UNLOCK_POLL_S, "--poll", help="Seconds between adb lock-state checks."),
+) -> None:
+    """Poll ADB until the phone is unlocked (0 model tokens), then exit 0."""
+    target = require_serial()
+    timeout_s = None if timeout < 0 else timeout
+    try:
+        waited = wait_for_unlock(
+            target,
+            timeout_s=timeout_s,
+            poll_s=poll,
+            on_locked=lambda: console.print(
+                f"phone is locked: polling every {poll:g}s (0 tokens) until unlocked...", markup=False
+            ),
+        )
+    except (RuntimeError, ValueError) as exc:
+        typer.echo(f"refused: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    console.print("unlocked (after wait)" if waited else "unlocked", markup=False)
 
 
 @app.command()
