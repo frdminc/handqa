@@ -49,6 +49,8 @@ class ProbeEditText(context: Context, val box: ProbeField, private val sink: Pro
     private var ready = false
 
     init {
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO
         addTextChangedListener(object : TextWatcher {
             private var removed = ""
 
@@ -81,6 +83,8 @@ class ProbeEditText(context: Context, val box: ProbeField, private val sink: Pro
         })
         ready = true
     }
+
+    override fun getAutofillType(): Int = AUTOFILL_TYPE_NONE
 
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)

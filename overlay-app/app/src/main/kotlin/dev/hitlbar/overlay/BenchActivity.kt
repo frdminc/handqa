@@ -21,6 +21,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.autofill.AutofillManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
@@ -64,6 +65,8 @@ class BenchActivity : Activity(), ProbeSink {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        window.decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         setContentView(buildScreen())
         life("create", "restored" to (savedInstanceState != null))
         // After a restart by the system the boxes keep their restored text.
@@ -85,6 +88,7 @@ class BenchActivity : Activity(), ProbeSink {
     override fun onResume() {
         super.onResume()
         life("resume")
+        getSystemService(AutofillManager::class.java)?.cancel()
         refreshIme()
     }
 
@@ -396,7 +400,10 @@ class BenchActivity : Activity(), ProbeSink {
             setPadding(dp(4), dp(2), dp(4), dp(2))
             setOnFocusChangeListener { _, gained ->
                 emit("focus", listOf("field" to box.key, "gained" to gained))
-                if (gained) refreshHeader()
+                if (gained) {
+                    getSystemService(AutofillManager::class.java)?.cancel()
+                    refreshHeader()
+                }
             }
             setOnEditorActionListener { _, action, event ->
                 emit(
