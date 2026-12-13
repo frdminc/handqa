@@ -300,12 +300,15 @@ def _borrowed(trial: ChordTrial, peers: list[ChordTrial]) -> dict[str, Any]:
             break
 
     same_screen = [peer for peer in peers if (peer.package, peer.activity) == (package, activity)]
+    has_field = bool(trial.resource_id or trial.text_hint or trial.start_resource_id)
     for name in SETUP_FIELDS:
+        if name == "click_resource_id" and trial.verify_mode == "confirm" and not has_field:
+            continue  # A fieldless check declares any navigation click it needs.
         if getattr(trial, name) is None:
             value = next((getattr(p, name) for p in same_screen if getattr(p, name) is not None), None)
             if value is not None:
                 update[name] = value
-    if trial.verify_mode != "confirm" and not (trial.resource_id or trial.text_hint or trial.start_resource_id):
+    if trial.verify_mode != "confirm" and not has_field:
         field = next((p.resource_id or p.start_resource_id for p in same_screen
                       if p.resource_id or p.start_resource_id), None)
         if field is not None:
