@@ -402,10 +402,16 @@ ALLOWED_PHRASES = (
 _NAME_RE = re.compile(r"\b(" + "|".join(BARE_KEY_NAMES) + r")\b((?:\s*\+\s*[A-Za-z0-9]+)*)", re.I)
 _ALLOWED_RE = re.compile(r"\b(?:" + "|".join(ALLOWED_PHRASES) + r")\b", re.I)
 
+_QUOTED_TEXT_RE = re.compile(r'"[^"\r\n]*"|“[^”\r\n]*”')
+
 
 def lint(text: str) -> list[tuple[str, str]]:
-    """Bare key names outside tokens: (name as written, the token to write instead)."""
-    plain = _ALLOWED_RE.sub(lambda m: " " * len(m.group(0)), TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text))
+    """Find bare key names outside key tokens, double quotes and ordinary phrases."""
+    def mask(match: re.Match[str]) -> str:
+        return " " * len(match.group(0))
+
+    plain = _QUOTED_TEXT_RE.sub(mask, text)
+    plain = _ALLOWED_RE.sub(mask, TOKEN_RE.sub(mask, plain))
     found = []
     for match in _NAME_RE.finditer(plain):
         chord = re.sub(r"\s*\+\s*", "+", match.group(0).strip())

@@ -200,6 +200,28 @@ def test_lint_allows_tokens_and_ordinary_prose(text):
     assert lint(text) == []
 
 
+def test_lint_allows_double_quoted_ui_labels_in_all_prompt_fields():
+    fields = {
+        "prompt": 'Tap "Swap right Shift and Enter".',
+        "shade": 'Open "Enter key behavior".',
+        "speak": "Find “Return to Home”.",
+    }
+    assert localise_texts(fields, BASELINE, "trial 1") == fields
+
+
+def test_lint_still_checks_key_instructions_outside_quoted_labels():
+    assert lint('Tap "Swap right Shift and Enter", then press Home.') == [("Home", "<Home>")]
+    assert lint('Tap "Enter key behavior') == [("Enter", "<Enter>")]
+
+
+@pytest.mark.parametrize("text", [
+    'Tap "" then press Home and open "Settings".',
+    'Tap “” then press Home and open “Settings”.',
+])
+def test_lint_preserves_text_between_empty_and_nonempty_quotes(text):
+    assert lint(text) == [("Home", "<Home>")]
+
+
 def test_lint_message_points_to_the_field_and_the_token_form():
     with pytest.raises(KeyNamingError) as err:
         localise_texts({"prompt": "ok", "shade": "Press Ctrl+A"}, BASELINE, "trial 3")
