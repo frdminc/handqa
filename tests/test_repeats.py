@@ -143,7 +143,7 @@ def test_run_refuses_the_suite_before_anything_touches_the_phone(tmp_path, monke
     def never(*_a, **_k):
         raise AssertionError("the phone was asked")
 
-    monkeypatch.setattr(cli, "_keyboard_build", never)
+    monkeypatch.setattr(cli, "ime_build", never)
     monkeypatch.setattr(runlock, "device_serial", never)
     done = CliRunner().invoke(cli.app, ["run", str(suite_file(tmp_path, 4)), "--no-record"])
     assert done.exit_code == 2 and "same action 4 times" in done.output

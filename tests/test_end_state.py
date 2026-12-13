@@ -400,7 +400,7 @@ def _cli_run(monkeypatch, tmp_path, *, start_error=None, record_error=None, batc
     monkeypatch.setattr(cli, "run_chord_batch", fake_batch)
     monkeypatch.setattr(cli, "bench_run", no_bench)
     monkeypatch.setattr(cli, "_write_final", lambda *_a: None)
-    monkeypatch.setattr(cli, "Ledger", lambda *_a: None)
+    monkeypatch.setattr(cli, "Ledger", lambda *_a, **_k: None)
     raised = None
     try:
         cli._run_locked(

@@ -636,7 +636,7 @@ def test_import_cuts_the_last_attempt_of_a_redone_trial(monkeypatch, tmp_path):
     monkeypatch.setenv("PLEKTRA_QA_LEDGER_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("PLEKTRA_QA_KEYMAP_SOURCE", "profile")
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=json.dumps(probe)))
-    monkeypatch.setattr(cli, "_keyboard_build", lambda serial: "rocks.pkb.plektra.djb versionName=1")
+    monkeypatch.setattr(cli, "ime_build", lambda serial: "rocks.pkb.plektra.djb versionName=1")
     monkeypatch.setattr(cli, "resolve_keymap", lambda **k: resolve_keymap(env={"PLEKTRA_QA_KEYMAP_SOURCE": "profile"}))
     monkeypatch.setattr(cli, "cut_clip", lambda source, began, ended, dest: cuts.append((began, ended)) or False)
     result = CliRunner().invoke(

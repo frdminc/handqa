@@ -81,17 +81,17 @@ def require_keyboard_build(build: str, package: str = "") -> str:
 require_plektra_build = require_keyboard_build
 
 
-def ime_build(serial: str, run: Callable[..., Any] = subprocess.run) -> str:
+def ime_build(serial: str, run: Callable[..., Any] = subprocess.run, *, package: str = "") -> str:
     """Identify the installed keyboard build ("" when the phone will not say): a new install retests."""
 
     def adb(*args: str) -> str:
         done = run(["adb", "-s", serial, "shell", *args], capture_output=True, text=True, timeout=20)
-        return str(done.stdout)
+        return str(done.stdout) if getattr(done, "returncode", 0) == 0 else ""
 
     try:
-        # Read only: the keyboard in use is the one under test, and this never changes it.
-        current = [line for line in adb("dumpsys", "input_method").splitlines() if "mCurId=" in line]
-        package = current[0].split("mCurId=")[1].split("/")[0].strip() if current else ""
+        if not package:
+            current = [line for line in adb("dumpsys", "input_method").splitlines() if "mCurId=" in line]
+            package = current[0].split("mCurId=")[1].split("/")[0].strip() if current else ""
         if not package or package == "null":
             return ""
         lines = adb("dumpsys", "package", package).splitlines()
@@ -99,13 +99,17 @@ def ime_build(serial: str, run: Callable[..., Any] = subprocess.run) -> str:
         return ""
     wanted = ("versionName=", "versionCode=", "lastUpdateTime=")
     found = [line.strip() for line in lines if line.strip().startswith(wanted)]
-    return package + " " + " ".join(found)
+    return package + " " + " ".join(found) if found else ""
 
 
 class Ledger:
-    def __init__(self, suite: str, build: str, root: Path | None = None, clips: Path | None = None) -> None:
+    def __init__(
+        self, suite: str, build: str, root: Path | None = None, clips: Path | None = None,
+        *, ime_builds: dict[str, str] | None = None,
+    ) -> None:
         self.suite = suite
         self.build = build
+        self.ime_builds = ime_builds or {}
         self.path = (root or state_dir()) / f"{suite}.json"
         self.clips = clips or clip_dir(suite)
         self.entries: dict[str, dict[str, Any]] = {}
@@ -115,9 +119,16 @@ class Ledger:
     def _entry(self, trial: Any) -> dict[str, Any] | None:
         return self.entries.get(trial_key(trial)) or self.entries.get(legacy_trial_key(trial))
 
+    def _build_for(self, trial: Any) -> str:
+        ime = (getattr(trial, "ime", None) or "").strip()
+        if ime and self.ime_builds:
+            return self.ime_builds[ime]
+        return self.build
+
     def passed(self, trial: Any) -> bool:
         entry = self._entry(trial)
-        return bool(self.build and entry and entry.get("passed") and entry.get("build") == self.build)
+        build = self._build_for(trial)
+        return bool(build and entry and entry.get("passed") and entry.get("build") == build)
 
     def pending(self, trials: list[Any]) -> list[Any]:
         return [trial for trial in trials if not self.passed(trial)]
@@ -130,7 +141,7 @@ class Ledger:
             "number": getattr(trial, "number", 0),
             "passed": True,
             "observed": observed,
-            "build": self.build,
+            "build": self._build_for(trial),
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "clip": str(clip) if clip is not None else None,
         }

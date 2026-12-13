@@ -29,7 +29,7 @@ from handqa.keys import Flavor, KeyNamingError, KeyResolutionError, LiveReadErro
 from handqa.button_bar import DEFAULT_PACKAGE, ButtonBar, OverlayError
 from handqa.probe import bench_run, fault_summary
 from handqa.recording import RecordingError, recording
-from handqa.screen_gate import UNLOCK_POLL_S, ScreenGate, require_serial, wait_for_unlock
+from handqa.screen_gate import IME_COMPONENT_RE, UNLOCK_POLL_S, ScreenGate, require_serial, wait_for_unlock
 from handqa.speech import Speaker
 from handqa.start_gate import StartGate, StartGateError, batch_instruction
 
@@ -153,7 +153,7 @@ def run(
         resolved = resolve_keymap(on_live_failure="error")
         console.print(resolved.describe(), markup=False)
         all_trials, repeat_reason = read_suite(suite, resolved.keymap)
-        build = _keyboard_build(target)
+        build, ime_builds = _keyboard_builds(target, all_trials)
     except (KeyNamingError, KeyResolutionError, LiveReadError, ValueError, BuildError) as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(code=2) from exc
@@ -175,7 +175,7 @@ def run(
     try:
         _run_locked(
             suite, all_trials, build, target, serial, record, panel, record_dir, bar, bar_package, redo,
-            more_coming=more_coming, repeat_reason=repeat_reason, wait_unlock=wait_unlock,
+            more_coming=more_coming, repeat_reason=repeat_reason, wait_unlock=wait_unlock, ime_builds=ime_builds,
         )
     finally:
         runlock.release(serial)
@@ -185,8 +185,9 @@ def _run_locked(
     suite: Path, all_trials: list[Any], build: str, target: str, serial: str, record: bool, panel: bool,
     record_dir: Path | None, bar: bool, bar_package: str, redo: bool,
     more_coming: bool = False, repeat_reason: str = "", wait_unlock: float = 900.0,
+    *, ime_builds: dict[str, str] | None = None,
 ) -> None:
-    ledger = Ledger(suite.stem, build)
+    ledger = Ledger(suite.stem, build, ime_builds=ime_builds)
     trials = all_trials
     if not redo:
         trials = plan_trials(all_trials, ledger.passed)
@@ -366,9 +367,28 @@ def _run_locked(
         raise typer.Exit(code=1)
 
 
-def _keyboard_build(target: str) -> str:
-    """The installed keyboard build, or BuildError if unreadable or mismatched."""
-    return require_keyboard_build(ime_build(target), keyboard_package())
+def _keyboard_builds(target: str, trials: list[Any]) -> tuple[str, dict[str, str]]:
+    """Read the resting build when needed and the installed build for every explicit IME."""
+    components = dict.fromkeys((trial.ime or "").strip() for trial in trials)
+    by_package: dict[str, str] = {}
+    by_component: dict[str, str] = {}
+    for component in components:
+        if not component:
+            continue
+        if not IME_COMPONENT_RE.fullmatch(component):
+            raise BuildError(f"invalid IME component id: {component!r}")
+        package = component.split("/", 1)[0]
+        if package not in by_package:
+            build = ime_build(target, package=package)
+            if not build:
+                raise BuildError(f"cannot read the installed keyboard build for {package}")
+            by_package[package] = require_keyboard_build(build, package)
+        by_component[component] = by_package[package]
+
+    default = ""
+    if not components or "" in components:
+        default = require_keyboard_build(ime_build(target), keyboard_package())
+    return default, by_component
 
 
 def _write_final(ledger: Ledger, trials: list[Any], suite: Path, record_dir: Path | None) -> None:
@@ -401,11 +421,11 @@ def video(suite: Path, record_dir: Path | None = typer.Option(None, "--record-di
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(code=2) from exc
     try:
-        build = _keyboard_build(require_serial())
+        build, ime_builds = _keyboard_builds(require_serial(), trials)
     except BuildError as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    _write_final(Ledger(suite.stem, build), trials, suite, record_dir)
+    _write_final(Ledger(suite.stem, build, ime_builds=ime_builds), trials, suite, record_dir)
 
 
 @app.command("import")
@@ -430,11 +450,11 @@ def import_recording(
              if c.get("tags", {}).get("title", "")[:1].isdigit()]
     marks.sort(key=lambda m: m[1])
     try:
-        build = _keyboard_build(require_serial())
+        build, ime_builds = _keyboard_builds(require_serial(), trials)
     except BuildError as exc:
         typer.echo(f"refused: {exc}", err=True)
         raise typer.Exit(code=2) from exc
-    ledger = Ledger(suite.stem, build)
+    ledger = Ledger(suite.stem, build, ime_builds=ime_builds)
     for number in (int(n) for n in passed.split(",")):
         found = [i for i, m in enumerate(marks) if m[0] == number]
         if not found or not 1 <= number <= len(trials):
