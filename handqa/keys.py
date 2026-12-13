@@ -402,7 +402,7 @@ ALLOWED_PHRASES = (
 _NAME_RE = re.compile(r"\b(" + "|".join(BARE_KEY_NAMES) + r")\b((?:\s*\+\s*[A-Za-z0-9]+)*)", re.I)
 _ALLOWED_RE = re.compile(r"\b(?:" + "|".join(ALLOWED_PHRASES) + r")\b", re.I)
 
-_QUOTED_TEXT_RE = re.compile(r'"[^"\r\n]+"|“[^”\r\n]+”')
+_QUOTED_TEXT_RE = re.compile(r'"[^"\r\n]*"|“[^”\r\n]*”')
 
 
 def lint(text: str) -> list[tuple[str, str]]:

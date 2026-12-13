@@ -214,6 +214,14 @@ def test_lint_still_checks_key_instructions_outside_quoted_labels():
     assert lint('Tap "Enter key behavior') == [("Enter", "<Enter>")]
 
 
+@pytest.mark.parametrize("text", [
+    'Tap "" then press Home and open "Settings".',
+    'Tap “” then press Home and open “Settings”.',
+])
+def test_lint_preserves_text_between_empty_and_nonempty_quotes(text):
+    assert lint(text) == [("Home", "<Home>")]
+
+
 def test_lint_message_points_to_the_field_and_the_token_form():
     with pytest.raises(KeyNamingError) as err:
         localise_texts({"prompt": "ok", "shade": "Press Ctrl+A"}, BASELINE, "trial 3")
