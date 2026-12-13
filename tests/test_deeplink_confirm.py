@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from handqa.hitl_runner import ChordTrial, read_suite, run_chord_batch
+from handqa.hitl_runner import ChordTrial, _setup_of, plan_trials, read_suite, run_chord_batch
 
 
 class _FakeOverlay:
@@ -108,3 +108,56 @@ def test_confirm_trial_opens_deeplink_and_passes_on_done() -> None:
     assert results[0].passed is True
     assert results[0].observed == "email_toggle_off"
     assert results[0].accuracy == 1.0
+
+
+def test_pending_fieldless_confirm_does_not_borrow_editor_setup() -> None:
+    controller = _FakeController()
+    overlay = _FakeOverlay(["done", "done"])
+    editor = ChordTrial(
+        number=1, phase="mixed", prompt="Type a word.", expect="word",
+        package="example.app", activity=".Editor", resource_id="example.app:id/body",
+        click_resource_id="example.app:id/new",
+    )
+    confirm = editor.model_copy(update={
+        "number": 2, "prompt": "Check the setting.", "verify_mode": "confirm",
+        "resource_id": None, "click_resource_id": None,
+    })
+
+    planned = plan_trials([editor, confirm], lambda trial: trial.number == 1)
+    assert planned[0].start_resource_id is None
+    assert planned[0].click_resource_id is None
+    setup = _setup_of([editor, *planned], 1)
+    results = run_chord_batch(controller, [setup], overlay=overlay)  # type: ignore[arg-type]
+    assert results[0].passed
+    assert controller.focused == 0
+
+
+def test_setup_selectors_stay_with_their_activity() -> None:
+    editor = ChordTrial(
+        number=1, phase="mixed", prompt="Type a word.", expect="word",
+        package="example.app", activity=".Editor", resource_id="example.app:id/body",
+        click_resource_id="example.app:id/new", data_uri="example://editor",
+    )
+    settings = ChordTrial(
+        number=2, phase="mixed", prompt="Type the search query.", expect="query",
+        package="example.app", activity=".Settings",
+    )
+
+    planned = plan_trials([editor, settings], lambda trial: trial.number == 1)
+    for setup in (planned[0], _setup_of([editor, settings], 1)):
+        assert setup.activity == ".Settings"
+        assert setup.resource_id is None
+        assert setup.start_resource_id is None
+        assert setup.click_resource_id is None
+        assert setup.data_uri is None
+
+
+def test_setup_inherits_a_complete_target_from_a_compatible_peer() -> None:
+    trial = ChordTrial(phase="mixed", prompt="Check the setting.", expect="ok",
+                      verify_mode="confirm", package="example.app")
+    settings = trial.model_copy(update={"activity": ".Settings", "data_uri": "example://settings"})
+    partial = trial.model_copy(update={"data_uri": "example://unrelated"})
+    other_app = settings.model_copy(update={"package": "example.other", "activity": ".Other"})
+
+    setup = _setup_of([settings, partial, other_app, trial], 3)
+    assert (setup.package, setup.activity, setup.data_uri) == ("example.app", ".Settings", "example://settings")

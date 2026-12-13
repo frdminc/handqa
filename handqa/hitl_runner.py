@@ -276,22 +276,40 @@ def read_suite(path: Path, keymap: Keymap | None = None) -> Suite:
     return Suite(trials, check_repeats(trials, data.get("repeat_reason"), path.name))
 
 
-SETUP_FIELDS = ("package", "activity", "action", "data_uri", "extras", "click_resource_id")  # what opens a phase's screen
+SETUP_FIELDS = ("action", "data_uri", "extras", "click_resource_id")
 
 
 def _borrowed(trial: ChordTrial, peers: list[ChordTrial]) -> dict[str, Any]:
-    """The setup `trial` lacks and a peer of its phase has (the first peer that has it wins).
+    """Fill in phase setup from trials for the same screen.
 
-    A peer's field becomes `start_resource_id`, never `resource_id`: a trial that names no field reads
-    the focused one, and must keep doing so (a key may move the focus to another field)."""
+    A peer's field becomes `start_resource_id`, leaving verification on the focused field.
+    A confirm trial must explicitly name any field it uses.
+    """
     update: dict[str, Any] = {}
+    package, activity = trial.package, trial.activity
+    if package is None or activity is None:
+        for peer in peers:
+            if peer.package is None or peer.activity is None:
+                continue
+            if (package is not None and peer.package != package) or (
+                activity is not None and peer.activity != activity
+            ):
+                continue
+            package, activity = peer.package, peer.activity
+            update.update(package=package, activity=activity)
+            break
+
+    same_screen = [peer for peer in peers if (peer.package, peer.activity) == (package, activity)]
+    has_field = bool(trial.resource_id or trial.text_hint or trial.start_resource_id)
     for name in SETUP_FIELDS:
+        if name == "click_resource_id" and trial.verify_mode == "confirm" and not has_field:
+            continue  # A fieldless check declares any navigation click it needs.
         if getattr(trial, name) is None:
-            value = next((getattr(p, name) for p in peers if getattr(p, name) is not None), None)
+            value = next((getattr(p, name) for p in same_screen if getattr(p, name) is not None), None)
             if value is not None:
                 update[name] = value
-    if not (trial.resource_id or trial.text_hint or trial.start_resource_id):
-        field = next((p.resource_id or p.start_resource_id for p in peers
+    if trial.verify_mode != "confirm" and not has_field:
+        field = next((p.resource_id or p.start_resource_id for p in same_screen
                       if p.resource_id or p.start_resource_id), None)
         if field is not None:
             update["start_resource_id"] = field
