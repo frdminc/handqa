@@ -81,3 +81,27 @@ def test_ime_build_reads_the_package_of_the_current_keyboard():
     build = ime_build("serial", fake_run)
     assert build.startswith("rocks.pkb.plektra.djb ") and "lastUpdateTime=2026-11-24 10:00:00" in build
     assert ledger_mod.ime_build("serial", lambda *a, **k: SimpleNamespace(stdout="")) == ""
+
+
+def test_ime_build_reads_an_explicit_package_without_reading_the_resting_ime():
+    def fake_run(cmd, **_kwargs):
+        assert cmd[-3:] == ["dumpsys", "package", "example.qa"]
+        return SimpleNamespace(stdout="    versionCode=9\n    versionName=1.2\n", returncode=0)
+
+    assert ime_build("serial", fake_run, package="example.qa") == "example.qa versionCode=9 versionName=1.2"
+    assert ime_build("serial", lambda *a, **k: SimpleNamespace(stdout="Unable to find package"),
+                     package="example.qa") == ""
+
+
+def test_a_changed_explicit_ime_build_retests_only_its_trials(tmp_path):
+    stock = _trial("stock")
+    qa = _trial("QA")
+    qa.ime = "example.qa/.Keyboard"
+    root = tmp_path / "state"
+    first_run = Ledger("smoke", "stock v1", root=root, ime_builds={qa.ime: "qa v1"})
+    for trial in (stock, qa):
+        first_run.record(trial, "ok", None)
+    assert first_run.entries[trial_key(qa)]["build"] == "qa v1"
+
+    after_qa_update = Ledger("smoke", "stock v1", root=root, ime_builds={qa.ime: "qa v2"})
+    assert after_qa_update.pending([stock, qa]) == [qa]

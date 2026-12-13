@@ -400,6 +400,35 @@ def test_run_with_a_partly_passed_ledger_runs_the_phase_setup_and_writes_passes_
     assert runlock._HELD == {}  # the lock is released
 
 
+def test_run_records_the_installed_build_of_an_explicit_ime(monkeypatch, tmp_path):
+    suite = tmp_path / "side-by-side.yaml"
+    suite.write_text("""
+phases:
+  - name: qa
+    ime: example.qa/.Keyboard
+    trials:
+      - prompt: Type plum.
+        expect: plum
+""")
+
+    def batch(_controller, trials, *_args, on_result, **_kwargs):
+        for trial in trials:
+            on_result(trial.number, _result(trial, True))
+        return []
+
+    _patch_cli(monkeypatch, tmp_path, batch=batch)
+
+    def ime_build(_serial, *, package):
+        assert package == "example.qa"
+        return "example.qa versionName=2"
+
+    monkeypatch.setattr(cli, "ime_build", ime_build)
+    result = CliRunner().invoke(cli.app, ["run", str(suite), "--no-record"])
+    assert result.exit_code == 0, result.output
+    ledger = Ledger(suite.stem, "", root=tmp_path / "ledger")
+    assert [entry["build"] for entry in ledger.entries.values()] == ["example.qa versionName=2"]
+
+
 def test_run_refuses_a_foreign_keyboard_before_anything_starts(monkeypatch, tmp_path):
     def batch(*a, **k):
         raise AssertionError("must not run")
