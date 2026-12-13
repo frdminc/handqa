@@ -289,11 +289,11 @@ def _borrowed(trial: ChordTrial, peers: list[ChordTrial]) -> dict[str, Any]:
     package, activity = trial.package, trial.activity
     if package is None or activity is None:
         for peer in peers:
+            if peer.package is None or peer.activity is None:
+                continue
             if (package is not None and peer.package != package) or (
                 activity is not None and peer.activity != activity
             ):
-                continue
-            if (package, activity) == (peer.package, peer.activity):
                 continue
             package, activity = peer.package, peer.activity
             update.update(package=package, activity=activity)

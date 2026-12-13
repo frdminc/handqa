@@ -147,3 +147,14 @@ def test_setup_selectors_stay_with_their_activity() -> None:
         assert setup.start_resource_id is None
         assert setup.click_resource_id is None
         assert setup.data_uri is None
+
+
+def test_setup_inherits_a_complete_target_from_a_compatible_peer() -> None:
+    trial = ChordTrial(phase="mixed", prompt="Check the setting.", expect="ok",
+                      verify_mode="confirm", package="example.app")
+    settings = trial.model_copy(update={"activity": ".Settings", "data_uri": "example://settings"})
+    partial = trial.model_copy(update={"data_uri": "example://unrelated"})
+    other_app = settings.model_copy(update={"package": "example.other", "activity": ".Other"})
+
+    setup = _setup_of([settings, partial, other_app, trial], 3)
+    assert (setup.package, setup.activity, setup.data_uri) == ("example.app", ".Settings", "example://settings")
