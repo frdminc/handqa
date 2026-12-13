@@ -235,7 +235,9 @@ qa_keyboard_override() {
 }
 
 toggle_qa_keyboard() {
-    output=$(am start -W -a "$keyboard_action" -n "$keyboard_activity") || return 1
+    # NEW_TASK | MULTIPLE_TASK | EXCLUDE_FROM_RECENTS: keep the finishing
+    # toggle activity out of the IME's settings task and out of Recents.
+    output=$(am start -W -f 0x18800000 -a "$keyboard_action" -n "$keyboard_activity") || return 1
     printf '%s\n' "$output" | grep -qF 'Status: ok'
 }
 
