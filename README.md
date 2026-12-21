@@ -303,7 +303,7 @@ So "press Ctrl+A" is ambiguous: the key that does Ctrl may be Fn, Alt, or someth
 1. The "your" version, `your Ctrl`: whichever key currently does Ctrl after both remaps.
 2. A keycaps version, `Keycaps: hold Fn, tap A.`: what to press judging only by the printed glyphs.
 
-Plain quoted text, such as `type "42"`, still means characters to produce by any means. Only keys use the two-version form.
+Plain quoted text, such as `type "42"`, still means characters to produce by any means. Use double quotes for exact UI labels, such as `Tap "Swap right Shift and Enter"`. Use key tokens for physical key presses.
 
 **Write keys as tokens.** In a suite's `prompt`, `shade` and `speak`, put each key or chord in angle brackets and name the function, not the keycap:
 
