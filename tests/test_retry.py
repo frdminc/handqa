@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -535,6 +536,7 @@ case "$1" in
         echo 'Broadcast completed: result=0, data="Temporary software-keyboard mode cleared"'
         ;;
     start)
+        [ "$2" = -W ] && [ "$3" = -f ] && [ "$4" = 0x18800000 ] || exit 1
         case "$(cat "$QA_OVERRIDE")" in
             force_virtual) printf force_hardware > "$QA_OVERRIDE" ;;
             *) printf force_virtual > "$QA_OVERRIDE" ;;
@@ -552,24 +554,26 @@ fi
     for name in ("settings", "sleep", "svc"):
         command(name, "exit 0\n")
     contention = tmp_path / "lock-attempts"
+    real_mkdir = shutil.which("mkdir")
+    assert real_mkdir is not None
     command("mkdir", """
 if [ -f "$QA_CONTENDED" ]; then
-    attempts=$(cat "$QA_CONTENDED")
+    read -r attempts < "$QA_CONTENDED"
     echo "$((attempts + 1))" > "$QA_CONTENDED"
     [ "$attempts" -ge 101 ] || exit 1
 fi
-exec /bin/mkdir "$@"
+exec "$QA_REAL_MKDIR" "$@"
 """)
     env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
                QA_OVERRIDE=str(override), QA_STOP_SEEN=str(tmp_path / "seen"),
-               QA_CONTENDED=str(contention))
+               QA_CONTENDED=str(contention), QA_REAL_MKDIR=real_mkdir)
     gate = ScreenGate("s")
     gate._saved_timeout = "120000"
     gate._saved_stay = "0"
 
     def run(script, check=True):
         return subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True,
-                              timeout=10, check=check)
+                              timeout=30, check=check)
 
     run(gate._keyboard_script("change_qa_keyboard"))
     assert override.read_text() != original

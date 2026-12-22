@@ -275,7 +275,8 @@ case "$1" in
         echo 'Broadcast completed: result=0, data="Temporary software-keyboard mode cleared"'
         ;;
     start)
-        target=${6%%/*}
+        [ "$2" = -W ] && [ "$3" = -f ] && [ "$4" = 0x18800000 ] && [ "$7" = -n ] || exit 1
+        target=${8%%/*}
         if [ "$target" = rocks.pkb.plektra.qa ]; then f="$QA_OV"; else f="$DJB_OV"; fi
         case "$(cat "$f")" in
             force_virtual) printf force_hardware > "$f" ;;
