@@ -83,6 +83,35 @@ def test_ime_build_reads_the_package_of_the_current_keyboard():
     assert ledger_mod.ime_build("serial", lambda *a, **k: SimpleNamespace(stdout="")) == ""
 
 
+def test_ime_build_reads_android_17_cur_ime_id():
+    def fake_run(cmd, **_kwargs):
+        if "input_method" in cmd:
+            return SimpleNamespace(
+                stdout=(
+                    "      mCurImeId=rocks.pkb.plektra.djb/"
+                    "rocks.pkb.plektra.inputmethod.PhysicalKeyboardInputMethodService\n"
+                ),
+                returncode=0,
+            )
+        return SimpleNamespace(
+            stdout="    versionCode=9 minSdk=26\n    versionName=1.2\n    lastUpdateTime=2026-11-24 10:00:00\n",
+            returncode=0,
+        )
+
+    build = ime_build("serial", fake_run)
+    assert build.startswith("rocks.pkb.plektra.djb ") and "lastUpdateTime=2026-11-24 10:00:00" in build
+
+    def fake_null_run(cmd, **_kwargs):
+        if "input_method" in cmd:
+            return SimpleNamespace(
+                stdout="      mCurImeId=null\n  mActive=true mCurImeId=stale.pkg/.Svc\n",
+                returncode=0,
+            )
+        raise AssertionError("should not query package when mCurImeId is null")
+
+    assert ime_build("serial", fake_null_run) == ""
+
+
 def test_ime_build_reads_an_explicit_package_without_reading_the_resting_ime():
     def fake_run(cmd, **_kwargs):
         assert cmd[-3:] == ["dumpsys", "package", "example.qa"]
