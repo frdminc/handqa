@@ -499,6 +499,42 @@ def test_keyboard_guard_reads_override_and_window_and_restores_the_next_surface(
     assert len(actions) == 3 and "SoftwareKeyboardModeActionActivity" in actions[1][-1]
 
 
+def test_keyboard_state_reads_android_17_cur_ime_id(tmp_path, monkeypatch):
+    monkeypatch.setenv("HANDQA_PROFILE", "plektra")
+    monkeypatch.setenv("HANDQA_PACKAGE", "rocks.pkb.plektra.djb")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    dumpsys = bin_dir / "dumpsys"
+    dumpsys.write_text(
+        "#!/bin/sh\n"
+        "cat <<'OUT'\n"
+        "      mCurImeId=rocks.pkb.plektra.djb/.Svc\n"
+        "      mInputShown=false\n"
+        "  mActive=true mCurImeId=other.ime/.Svc\n"
+        "OUT\n"
+    )
+    dumpsys.chmod(0o755)
+    run_as = bin_dir / "run-as"
+    run_as.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = "rocks.pkb.plektra.djb" ] || exit 1\n'
+        'printf \'%s\\n\' \'<string name="software_keyboard_mode">force_hardware</string>\'\n'
+    )
+    run_as.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def shell(args):
+        proc = subprocess.run(args, capture_output=True, text=True, env=env, check=True)
+        return proc.stdout
+
+    gate = ScreenGate("SERIAL", shell=shell)
+    state = gate.keyboard_state()
+    assert state.mode == "force_hardware"
+    assert state.override is None
+    assert state.view_shown is False
+    assert gate._active_keyboard_package == "rocks.pkb.plektra.djb"
+
+
 @pytest.mark.parametrize(("original", "phone_stop", "lock_contention"), [
     ("absent", False, False),
     ("absent", True, False),

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -81,6 +82,9 @@ def require_keyboard_build(build: str, package: str = "") -> str:
 require_plektra_build = require_keyboard_build
 
 
+_IME_CUR_ID_RE = re.compile(r"^\s*mCur(?:Ime)?Id=([^/\s]+)/")
+
+
 def ime_build(serial: str, run: Callable[..., Any] = subprocess.run, *, package: str = "") -> str:
     """Identify the installed keyboard build ("" when the phone will not say): a new install retests."""
 
@@ -90,8 +94,11 @@ def ime_build(serial: str, run: Callable[..., Any] = subprocess.run, *, package:
 
     try:
         if not package:
-            current = [line for line in adb("dumpsys", "input_method").splitlines() if "mCurId=" in line]
-            package = current[0].split("mCurId=")[1].split("/")[0].strip() if current else ""
+            for line in adb("dumpsys", "input_method").splitlines():
+                match = _IME_CUR_ID_RE.match(line)
+                if match:
+                    package = match.group(1).strip()
+                    break
         if not package or package == "null":
             return ""
         lines = adb("dumpsys", "package", package).splitlines()

@@ -34,7 +34,7 @@ from handqa.profiles import plektra as plektra_profile
 DEFAULT_PACKAGE = plektra_profile.DEFAULT_PACKAGE
 PREFS_PATH = plektra_profile.PREFS_PATH
 
-IME_ID = re.compile(r"(?m)^\s*mCurId=([^/\s]+)/")
+IME_ID = re.compile(r"(?m)^\s*mCur(?:Ime)?Id=([^/\s]+)/")
 IME_SHOWN = re.compile(r"\bmInputShown=(true|false)\b")
 IME_COMPONENT_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+\Z")
 _IME_COMPONENT_RE = IME_COMPONENT_RE
@@ -504,8 +504,8 @@ class ScreenGate:
         pattern = shell_line(['name="software_keyboard_mode(_runtime_override)?"'])
         prefs_path = shell_line([PREFS_PATH])
         script = (
-            'im=$(dumpsys input_method | grep -E "mCurId=|mInputShown=") || true; '
-            'cur=$(printf "%s\\n" "$im" | sed -n "s/.*mCurId=\\([^/]*\\)\\/.*/\\1/p" | head -n 1); '
+            'im=$(dumpsys input_method | grep -E "mCurId=|mCurImeId=|mInputShown=") || true; '
+            'cur=$(printf "%s\\n" "$im" | sed -n -e "s/^[[:space:]]*mCurId=\\([^/]*\\)\\/.*/\\1/p" -e "s/^[[:space:]]*mCurImeId=\\([^/]*\\)\\/.*/\\1/p" | head -n 1); '
             'case "$cur" in rocks.pkb.plektra*|' + shlex.quote(package) + ') '
             f'prefs=$(run-as "$cur" cat {prefs_path}) || exit 1; '
             f'printf "%s\\n" "$prefs" | grep -E {pattern} ;; '
