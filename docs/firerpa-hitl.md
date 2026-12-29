@@ -72,12 +72,13 @@ FIRERPA_ARCH=arm64-v8a
 FIRERPA_PORT=65000
 FIRERPA_PYTHON=python3.14
 FIRERPA_VERSION=10.12
-STAYTURGID_REF=3b6b618a4457e90c78f9181274ad6e7ab810c5c8
+STAYTURGID_REF=9074d73766c3502c023e29e8927813a4fd8d147d
 UPSTREAM_SOURCE_REF=e91a88f5e75793ca22a1349855ab0096e7d06ab3
 ```
 
-`STAYTURGID_REF` is the stayturgid commit whose patcher lists 10.12
-([3b6b618](https://github.com/djbclark/stayturgid/commit/3b6b618a4457e90c78f9181274ad6e7ab810c5c8)).
+`STAYTURGID_REF` is the stayturgid commit whose patcher lists 10.12 and whose
+`firerpa_lifecycle.py` recognizes Android 16/17's in-memory `@aab.zip` dex mapping
+([9074d73](https://github.com/djbclark/stayturgid/commit/9074d73766c3502c023e29e8927813a4fd8d147d)).
 `UPSTREAM_SOURCE_REF` is the lamda source tag for `tools/cert.py`. Upstream release:
 [v10.12](https://github.com/firerpa/lamda/releases/tag/v10.12). Arm64 fallback mirror:
 [v10.12-binaries](https://github.com/djbclark/lamda/releases/tag/v10.12-binaries).
